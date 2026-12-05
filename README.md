@@ -1,222 +1,229 @@
 # obi
 
-**SketchyBar for yabai. Inspired by simple-bar.**
+**A small tiling window manager and status bar for macOS, in one Swift binary, without
+yabai and without the scripting addition.**
 
-A native, opinionated macOS status bar for [yabai](https://github.com/koekeishiya/yabai):
-one 35 pt strip over the hidden system menu bar, spaces with app icons, the focused
-space's windows, and a fixed row of data widgets that only show up when something is
-worth looking at. One Swift binary, no Electron, no WebView, no Node, no polling scripts.
+obi started as a native replacement for simple-bar on top of yabai. Then yabai broke on yet
+another macOS update, and the bar grew into a window manager of its own. Bar, tiling, space
+switching, rules and the active window border now run in one process, SIP stays on, and
+yabai-style Hammerspoon bindings keep working.
 
-![obi](docs/screenshot.png)
+> Status: personal tool, works on macOS 27.2. It covers the parts of yabai I use and nothing
+> else. Expect rough edges.
 
-*obi* (帯) is the paper band wrapped around a Japanese book. It pairs with yabai.
+## What it does
 
-## Why
+- **Layouts.** `stack` (default), `bsp` (split tree, warp, swap, rotate, split toggle, resize by
+  edge, zoom), `float`. Per-space layout, gaps and padding.
+- **Space switching without SIP changes.** A synthetic dock swipe with the macOS 27 IOHID
+  payload (field 4205), instant, no animation. Rapid requests are queued, not dropped.
+- **Spaces by label.** Persistent labels and layouts (they survive restarts), target layouts for
+  one and two displays, automatic top-up and rebalancing through Mission Control when a
+  display is plugged or unplugged.
+- **Rules.** App and title regexes, `manage=off`, `space=` with or without follow, one-shot rules,
+  `rule --apply`.
+- **yabai-compatible CLI.** `yabai -m space|window|display|query|rule|config ...` through a
+  `yabai` symlink to the obi binary, so Hammerspoon and scripts keep working. Same JSON fields,
+  same exit codes on failure (the `||` fallback chains rely on them).
+- **Active window border.** A SkyLight overlay border around the focused window, hidden in
+  Mission Control and fullscreen.
+- **Status bar.** Spaces with app icons, the focused space's windows, and data widgets that only
+  show up when something is worth looking at (cpu, memory, network, zoom, volume, wifi,
+  keyboard layout, date, time). Three themes: `pills`, `band`, `segmented`.
 
-[simple-bar](https://github.com/Jean-Tinland/simple-bar) on Übersicht looks great, but it costs a
-WebView, a Node server, a second Node process for events, and shell scripts polling `top`,
-`netstat`, `system_profiler` and `defaults read` every few hundred milliseconds. obi keeps the
-look and the workflow and replaces the machinery with AppKit and system APIs:
+Left out because they need the scripting addition: scratchpads, sticky windows, shadows,
+opacity, sub-layers, animations, creating/destroying/moving spaces through yabai commands
+(spaces are added and removed through the Mission Control UI instead). No mouse-modifier
+move/resize.
 
-| | simple-bar + Übersicht | obi |
-|---|---|---|
-| Processes | Übersicht, its Node server, simple-bar-server | one `obi` |
-| yabai events | HTTP → WebSocket → JS re-query | HTTP → debounced re-query |
-| CPU / memory / network | `top`, `memory_pressure`, `netstat -w1` | `host_processor_info`, `sysctl`, `getifaddrs` |
-| Volume | `osascript` every 20 s | CoreAudio |
-| Keyboard layout | `defaults read` every 200 ms | TIS notification |
-| Idle cost | a WebKit process | < 1 % CPU, ~60 MB |
+## How it works
 
-## What it shows
+The window manager keeps its own model of displays, spaces and windows and updates it one event
+at a time, the way yabai does: AXObserver per application, NSWorkspace, WindowServer
+notifications. Only start, wake and display changes enumerate all windows. The model lives on
+one dedicated thread with its own run loop; the bar on the main thread never waits for an AX
+call, and AX calls time out after one second, so a hung app cannot freeze the desktop.
 
-**Spaces.** Every space of every display, filtered by label. Each pill shows the label (or
-index) and one icon per app with windows there; the focused app's icon is brighter. Focused,
-visible and fullscreen states. Click focuses the space, Alt+click renames its label inline.
+Every change goes through one pipeline: decide which windows should be tiled where, reconcile
+the layout trees with that, then apply frames for spaces that are visible. Hidden spaces are
+laid out when they are shown. Windows on hidden spaces get AX handles through
+`_AXUIElementCreateWithRemoteToken`, so they can be managed without visiting them first. Space
+focus is an explicit state machine: the swipe is asynchronous, state follows the system's
+space-changed event, and a lost swipe times out.
 
-**Process.** Windows of the space that has focus, on any display. Layout badge (`bsp` /
-`stack` / `float`) and a mode badge fed by Hammerspoon or skhd (`{"mode","color"}`). Click
-focuses the window.
-
-**Data widgets** (order is fixed):
-
-| Widget | Shows | Hidden when | Interval | Click |
-|---|---|---|---|---|
-| zoom | mic / camera state during a zoom.us meeting | not in a meeting | 5 s | |
-| netstats | ↓ ↑ rates | both below threshold (1500 kb/s) | 2 s | |
-| cpu | user CPU % | below threshold (50 %) | 2 s | Activity Monitor |
-| memory | used % (red above 70) | below threshold (50 %) | 4 s | |
-| mic | input volume, unfolding slider on hover | | 20 s | drag |
-| sound | output volume, unfolding slider on hover | | 20 s | drag |
-| wifi | SSID, `max_length` chars then `…`, full name on hover | Wi‑Fi off | 20 s | right click → Network settings |
-| keyboard | layout name, 3 chars | | on change | next layout |
-| date | `Wed 23 Sep` | | 30 s | Calendar |
-| time | `HH:mm` | | minute boundary | |
-
-Thresholds are the point: cpu, memory and network widgets stay out of the way until they are
-hot. Data keeps being collected while a widget is hidden.
+obi resolves private APIs with `dlsym` at runtime. A missing symbol turns one feature off
+instead of crashing the app, and `obi wm selftest` lists what went missing after a macOS update.
 
 ## Requirements
 
-- macOS 14+, Apple Silicon or Intel
-- yabai with the scripting addition (SIP partially disabled)
-- The system menu bar set to auto-hide (`System Settings → Control Center → Automatically
-  hide and show the menu bar`) and yabai configured with `external_bar main:0:0`. obi draws in
-  the strip the hidden menu bar leaves free and does not reserve space.
+- macOS 14+ for the bar; the window manager is developed on macOS 27 (Apple Silicon).
+- Accessibility permission for `obi.app`.
+- System Settings → Desktop & Dock → "Displays have separate Spaces" on.
+- System menu bar set to auto-hide (obi draws in the strip it leaves free).
 
 ## Install
 
-### Homebrew
-
-```sh
-brew tap hmepas/formulae
-brew install obi           # builds from source, needs Xcode
-brew services start obi    # launchd agent sh.brew.obi
-```
-
-`brew services restart obi` after `brew upgrade obi`. Do not mix with `obi install` below:
-that registers a second agent pointing at a versioned Cellar path.
-
-### From source
-
 ```sh
 git clone https://github.com/hmepas/obi.git && cd obi
-scripts/deploy.sh          # release build → ~/Applications/obi.app → launchd agent com.hmepas.obi
+cp examples/config.toml ~/.config/obi/config.toml     # edit to taste
+yabai --stop-service; pkill -x borders                # if you come from yabai
+scripts/deploy.sh                                     # build, ~/Applications/obi.app, launchd agent
 ```
 
-`obi install` writes `~/Library/LaunchAgents/com.hmepas.obi.plist` and bootstraps it;
-`obi uninstall` removes it. Both are idempotent. Re-run `scripts/deploy.sh` after every
-change: it recreates the bundle, which matters because overwriting a running
-executable in place makes macOS kill the next launch.
-
-### Wi‑Fi name and Location access
-
-Since macOS 27.2 the SSID is only readable by apps with Location access, and macOS shows the
-permission prompt for app bundles only. Both install paths therefore run obi from an ad-hoc
-signed `obi.app` (`scripts/bundle.sh`); allow the prompt on first start, or enable obi in
-`System Settings → Privacy & Security → Location Services`. Without it the wifi widget shows `—`.
-The grant is tied to the ad-hoc signature, so macOS asks again after every rebuild or
-`brew upgrade obi`.
-A bare `.build/debug/obi` gets no prompt: bundle it first
-(`scripts/bundle.sh .build/debug/obi .build/obi.app`) and start `.build/obi.app/Contents/MacOS/obi`.
-
-### yabai signals
-
-Point yabai at obi from `~/.yabairc`. Endpoints are simple-bar-server compatible, so an
-existing `simple-bar-conf.sh` works as is once the Übersicht `osascript refresh` line is gone.
+obi does not install a `yabai` command. If your hotkeys and scripts call `yabai`, point it at
+obi yourself: invoked as `yabai`, the obi binary is a yabai-compatible CLI.
 
 ```sh
-for ev in window_focused window_created window_destroyed window_resized window_minimized \
-          window_deminimized window_title_changed application_activated; do
-  yabai -m signal --add event=$ev action="curl -s localhost:7776/yabai/windows/refresh"
-done
-for ev in space_changed space_created space_destroyed display_changed; do
-  yabai -m signal --add event=$ev action="curl -s localhost:7776/yabai/spaces/refresh"
-done
-for ev in display_added display_removed display_moved; do
-  yabai -m signal --add event=$ev action="curl -s localhost:7776/yabai/displays/refresh"
-done
+mv /opt/homebrew/bin/yabai /opt/homebrew/bin/yabai.real      # keep the real one, if any
+ln -s ~/Applications/obi.app/Contents/MacOS/obi /opt/homebrew/bin/yabai
 ```
 
-### Mode badge (Hammerspoon / skhd)
+Roll back: `obi uninstall` removes the launchd agent; restore `yabai.real` if you moved it.
 
-Write `{"mode": "app_launch", "color": "red"}` to the mode file (default
-`~/Library/Caches/obi/mode`). obi watches the file, so the
-badge updates without any request; `curl localhost:7776/skhd/mode/refresh` also works. An
-empty mode hides the badge. Colors are palette names: `red`, `green`, `yellow`, `orange`,
-`blue`, `magenta`, `cyan`, `white`, `foreground`.
+`bundle.sh` signs with an identity named "obi Code Signing" if your keychain has one, else
+the first valid code-signing identity, else ad hoc. With a real certificate the designated
+requirement is "bundle id + certificate", so Accessibility and Location grants survive
+rebuilds; ad hoc signatures change with every build and macOS asks again. A self-signed
+certificate is enough (Keychain Access → Certificate Assistant → Create a Certificate, type
+"Code Signing"); it does not need to be trusted. `OBI_SIGN_IDENTITY` overrides the choice.
 
-## Themes
+## Trying it next to yabai
 
-One palette (Material Ocean), three shapes. Switch with `theme = ...` in the config or `obi theme <name>` at runtime.
+A dev instance has its own bundle (`~/Applications/obi-dev.app`, own Accessibility grant),
+socket, state file, config and log, and does not touch the installed obi or the yabai binary:
 
-| Theme | Look |
-|---|---|
-| `pills` | simple-bar: transparent 35 pt strip, dark rounded groups, a grey pill per item |
-| `band` | native menu bar: black band the full height of the notch strip, system font, text on black; only the focused space / window is highlighted |
-| `segmented` | black band; spaces and the process row are segmented controls, data widgets are text split by hairlines |
+```sh
+scripts/dev-run.sh start     # build and run; config ~/.config/obi/obi-wm-dev.toml (created from the example)
+scripts/dev-run.sh log       # follow ~/Library/Logs/obi-dev.log
+scripts/dev-run.sh stop
+```
+
+Two tiling window managers fight over the same windows, so stop yabai while the dev instance
+runs (`yabai --stop-service`, back with `yabai --start-service`). If an older obi (the bar for
+yabai) runs from Homebrew, `brew services stop obi` avoids two bars on top of each other.
+
+`scripts/dev-bin/yabai` is a yabai-compatible CLI for the dev instance. To drive it from
+Hammerspoon, point `YABAI_BIN` at that file and put `scripts/dev-bin` first in the `PATH` your
+helper scripts get; switch back by restoring `/opt/homebrew/bin/yabai`.
 
 ## Configuration
 
-`~/.config/obi/config.toml`. Missing file means defaults; a parse error is logged and the bar
-starts with defaults anyway.
+`~/.config/obi/config.toml`; `examples/config.toml` is a complete migrated yabai setup (spaces,
+layouts, 40-odd rules, border). Reload without restarting: `obi reload` or `kill -HUP`.
 
 ```toml
-theme = "pills"                    # pills | band | segmented
-yabai = "/opt/homebrew/bin/yabai"
-port = 7776
+theme = "pills"                     # pills | band | segmented
 mode_file = "~/Library/Caches/obi/mode"
 
-[spaces]
-exclude = ["s16", "sC", "sM"]        # exact label match
-apps_exclude = ["Wispr Flow"]        # case-insensitive; floating panels are always hidden
+[wm]
+default_layout = "stack"            # stack | bsp | float
+window_placement = "second_child"
+window_insertion_point = "focused"  # focused | first | last
+window_origin_display = "focused"   # new windows open on the focused space
+mouse_follows_focus = true
+window_gap = 8
+top_padding = 2
+bottom_padding = 4
+left_padding = 4
+right_padding = 4
+# socket_path = "/tmp/obi-wm_$USER.socket"
+# state_path = "~/Library/Application Support/obi/state.json"
 
-[icons]                              # app → glyph instead of the app icon
-iTerm2 = "svg:terminal"              # svg:<builtin>  built-ins: terminal, ghostty, safari
-Ghostty = "svg:ghostty"              # svg:<path.svg> your own monochrome SVG
-Safari = "safari"                    # anything else is an SF Symbol name
+[wm.spaces]
+rebalance_on_start = true           # labels and space count from the lists below
+rebalance_on_display_change = true
+manage_space_count = true           # add/remove spaces through Mission Control
+apply_rules_on_start = true
+single = ["1", "2", "3", "C", "M", "T"]
+dual_primary = ["1", "2", "C", "M"]
+dual_secondary = ["3", "T"]
+
+[wm.spaces.layouts]
+3 = "float"
+
+[[wm.rules]]
+app = "^Finder$"
+manage = false
+
+[[wm.rules]]
+app = "^Telegram$"
+space = "^G"                        # a label; ^ = follow the window to its space
+
+[borders]
+enabled = true
+active_color = "0xffe1e3e4"
+width = 5.0
+blacklist = ["Raycast"]
+
+[spaces]                            # bar: which spaces to show
+exclude = ["16"]
+apps_exclude = ["Wispr Flow"]
 
 [widgets.cpu]
 threshold = 50
-[widgets.memory]
-threshold = 50
-[widgets.netstats]
-threshold = 1500                     # kb/s
-[widgets.keyboard]
-max_length = 3
-[widgets.wifi]
-device = "en0"
-max_length = 12                      # longer SSIDs end in …, hover for the full name
 ```
 
-Reload without restarting: `obi reload`, or `kill -HUP $(pgrep -x obi)`.
+The mode badge reads `{"mode": "app_launch", "color": "red"}` from `mode_file`; Hammerspoon or
+skhd write it, obi watches the file.
 
-## CLI and HTTP
+## CLI
 
 ```
-obi [--port N] [--offset PX] [--config PATH]    run the bar (what launchd calls)
-obi install | uninstall                         manage the launchd agent (source installs)
-obi reload                                      re-read the config, rebuild widgets
-obi theme <name>                                switch theme at runtime
-obi refresh spaces|windows|displays|mode        poke a refresh
+obi [--offset PX] [--config PATH]      run the bar + window manager (what launchd starts)
+obi -m <domain> <args...>              yabai-style command; same as `yabai -m ...` through a yabai symlink
+obi reload | obi theme <name>          reload config / switch theme in the running instance
+obi wm rebalance [--apply-rules]       apply the space layout from the config now
+obi wm rearrange                       apply all rules to open windows
+obi wm selftest [--live-swipe]         check private APIs and permissions
+obi wm e2e [--spaces]                  live end-to-end check against the running obi
+obi install | uninstall                manage the launchd agent
 ```
 
-| `GET 127.0.0.1:7776` | |
-|---|---|
-| `/yabai/{spaces,windows,displays}/refresh` | re-query yabai (debounced 20 ms) |
-| `/skhd/mode/refresh` | re-read the mode file |
-| `/config/reload` | reload config |
-| `/theme/<name>` | switch theme |
-| `/health` | `ok` |
+Everything goes over a Unix socket (`/tmp/obi-wm_$USER.socket`); obi listens on no TCP port.
 
-## Running next to an existing bar
+Supported `yabai -m` subset: `space --focus|--label|--layout|--rotate`, `display --focus`,
+`window --focus|--warp|--swap|--move|--resize|--space|--display|--toggle float|split|zoom-fullscreen|native-fullscreen|--close`
+(several in one command), `query --spaces|--windows|--displays` with `--space|--window|--display`
+filters, `rule --add|--apply|--remove|--list`, `config <key> [value]`. Selectors: labels,
+indices, `recent`, `prev`, `next`, `first`, `last`, `mouse`, directions, `stack.*`, window ids,
+`uncle`. As in yabai a bare number is an index; `label:<name>` always means a label, so spaces
+can be labelled `1`..`9` and still be addressed by label (`space --focus label:5`). Rule
+`space=` values are always labels.
+
+## Testing
 
 ```sh
-obi --port 7778 --offset 28 --config ./dev-config.toml   # 28 px lower, own port
-scripts/dev-signals.sh add 7778                          # yabai signals for this instance
-scripts/dev-signals.sh remove
+swift test                                          # simulation, scenarios, socket contract
+OBI_SIM_SEEDS=500 swift test --filter SimulationTests   # longer random soak
+scripts/dev-run.sh selftest                         # private APIs on this Mac
+scripts/dev-run.sh e2e --spaces                     # live, on an empty space
 ```
 
-## Design
+The unit tests run the controller against a simulated macOS that reproduces the asynchronous
+parts that matter (late swipes, AX echo events, apps launching with windows, focus before
+creation, terminals snapping to a grid) and check invariants after every step. Details and the
+manual checklist: [docs/testing.md](docs/testing.md).
 
-- Swift 5 language mode, AppKit, SwiftPM, no dependencies, no Xcode project. Build with
-  `swift build` (Xcode toolchain).
-- A widget is a class with a view and `start`/`stop`. Data widgets subclass `PollingWidget`:
-  `fetch()` on a utility queue, `render()` on main. Adding one is a file plus a line in
-  `WidgetRegistry`.
-- Theme is a value (palette, roles, font, metrics). Widgets never see color literals.
-- Config and theme changes rebuild every widget; nothing hot-patches itself.
-- HTTP is `NWListener` plus a hand-parsed request line. TOML is a strict subset with its own
-  parser, but the file is valid TOML.
+## Layout of the code
 
-
-## Not planned
-
-Palettes beyond Material Ocean, light mode, floating or bottom bars, multiple bars, graphs,
-media / weather / battery / GitHub widgets, a settings UI, plugins, AeroSpace or skhd
-key handling, SIP-enabled setups.
+| Path | What |
+|---|---|
+| `Sources/ObiWMCore` | Platform-free core: model, layouts (`BSPTree.swift`), rules, rebalancer, command dispatcher, socket, TOML config |
+| `Sources/ObiBorders` | Focus border engine: layout geometry, CoreGraphics renderer, compositor protocol, border controller |
+| `Sources/obi/WM` | macOS adapters: SkyLight bridge, SkyLight border compositor, AX backend, event monitor, WM thread, space-switch gesture, selftest, e2e |
+| `Sources/obi/Widgets`, `Themes`, `UI`, `App` | The bar |
+| `Tests/ObiWMCoreTests` | Simulated macOS (`FakeWorld.swift`), scenarios, random sessions, socket contract |
+| `Tests/ObiBordersTests` | Border geometry, pixel-level rendering checks, compositor call-sequence tests |
 
 ## Credits
 
-Layout, palette and the terminal / ghost / compass glyphs come from
-[simple-bar](https://github.com/Jean-Tinland/simple-bar) by Jean Tinland (MIT).
-[SketchyBar](https://github.com/FelixKratz/SketchyBar) was the reference for talking to macOS.
+- [yabai](https://github.com/asmvik/yabai) (MIT): the reference for nearly every macOS detail,
+  including focus without SA and AX handles for windows on other spaces (credit there to
+  decodism and alt-tab-macos).
+- [InstantSpaceSwitcher](https://github.com/jurplel/InstantSpaceSwitcher) (MIT) and the
+  Christian-SC26 yabai fork: the macOS 27 dock swipe payload.
+- [Hammerspoon](https://www.hammerspoon.org) `hs.spaces`: adding and removing spaces through
+  Mission Control.
+- Bar layout, palette and glyphs from [simple-bar](https://github.com/Jean-Tinland/simple-bar)
+  by Jean Tinland (MIT); [SketchyBar](https://github.com/FelixKratz/SketchyBar) for talking to
+  macOS.

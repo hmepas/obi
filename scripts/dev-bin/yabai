@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# yabai-compatible CLI for the obi dev instance (scripts/dev-run.sh). Point Hammerspoon's
+# YABAI_BIN here and put this directory first in PATH for the helper scripts.
+export OBI_WM_SOCKET="${OBI_WM_SOCKET:-/tmp/obi-wm-dev_$USER.socket}"
+exec -a yabai "$HOME/Applications/obi-dev.app/Contents/MacOS/obi" "$@"

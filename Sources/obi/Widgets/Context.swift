@@ -1,22 +1,21 @@
 import Foundation
+import ObiWMCore
 
 /// Services handed to every widget. Rebuilt wholesale on reload / theme change.
 final class Context {
     let config: Config
     let theme: Theme
-    let yabai: YabaiStore
+    let wm: WMStore
     let scheduler: Scheduler
     let shell: Shell
-    let events: Events
     let log: Log
 
-    init(config: Config, theme: Theme, yabai: YabaiStore, scheduler: Scheduler, shell: Shell, events: Events, log: Log) {
+    init(config: Config, theme: Theme, wm: WMStore, scheduler: Scheduler, shell: Shell, log: Log) {
         self.config = config
         self.theme = theme
-        self.yabai = yabai
+        self.wm = wm
         self.scheduler = scheduler
         self.shell = shell
-        self.events = events
         self.log = log
     }
 }

@@ -1,0 +1,301 @@
+# Ready-to-use obi configuration migrated from .yabairc + add_windows_arrange_rules.sh.
+# Copy to ~/.config/obi/config.toml and run `obi reload`.
+
+theme = "pills"
+mode_file = "~/Library/Caches/obi/mode"
+
+[spaces]
+exclude = ["16", "C", "M", "V", "T", "G", "B"]
+apps_exclude = ["Wispr Flow"]
+
+[icons]
+iTerm2 = "svg:terminal"
+Ghostty = "svg:ghostty"
+Safari = "safari"
+
+[widgets.cpu]
+threshold = 50
+[widgets.memory]
+threshold = 50
+[widgets.netstats]
+threshold = 1500
+[widgets.keyboard]
+max_length = 3
+[widgets.wifi]
+device = "en0"
+max_length = 12
+
+[wm]
+enabled = true
+default_layout = "stack"
+window_placement = "second_child"
+window_insertion_point = "focused"
+window_origin_display = "focused"
+window_zoom_persist = false
+mouse_follows_focus = true
+focus_follows_mouse = false
+window_gap = 8
+top_padding = 2
+bottom_padding = 4
+left_padding = 4
+right_padding = 4
+external_bar_top = 0
+external_bar_bottom = 0
+
+[wm.spaces]
+rebalance_on_start = true
+rebalance_on_display_change = true
+rebalance_debounce_ms = 3000
+manage_space_count = true
+mc_wait_ms = 250
+apply_rules_on_start = true
+single = [
+    "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    "C", "M", "V", "T", "G", "B", "16",
+]
+dual_primary = [
+    "1", "2", "3", "4", "C", "M", "V", "T", "G", "B", "16",
+]
+dual_secondary = [
+    "5", "6", "7", "8", "9",
+]
+
+[wm.spaces.layouts]
+9 = "float"
+
+[borders]
+enabled = true
+active_color = "0xffe1e3e4"
+width = 5.0
+# radius = 14.0           # omit for automatic macOS corner radius (14pt on macOS 26+, 9pt earlier)
+style = "round"
+order = "below"
+hidpi = true
+hide_in_fullscreen = true
+blacklist = ["Raycast", "BetterTouchTool"]
+
+# =====================================================================
+# Always floating (manage = false)
+# =====================================================================
+
+[[wm.rules]]
+label = "finder_float"
+app = '^Finder$'
+manage = false
+
+[[wm.rules]]
+label = "finder_dialogs"
+app = '^Finder$'
+title = '(Co(py|nnect)|Move|Info|Pref)'
+manage = false
+
+[[wm.rules]]
+label = "safari_prefs"
+app = '^Safari$'
+title = '^(General|(Tab|Password|Website|Extension)s|AutoFill|Se(arch|curity)|Privacy|Advance)$'
+manage = false
+
+[[wm.rules]]
+app = '^System Settings$'
+manage = false
+
+[[wm.rules]]
+label = "system_preferences"
+app = '^System Preferences$'
+title = '.*'
+manage = false
+
+[[wm.rules]]
+app = '^BetterTouchTool$'
+manage = false
+
+[[wm.rules]]
+app = '^Screenshots in Yandex\.Disk$'
+manage = false
+
+[[wm.rules]]
+app = '^Folx$'
+manage = false
+
+[[wm.rules]]
+app = '^Brain\.fm$'
+manage = false
+
+[[wm.rules]]
+app = '^Raycast$'
+manage = false
+
+[[wm.rules]]
+app = '^Albion Online Client$'
+manage = false
+
+[[wm.rules]]
+app = '^Cisco AnyConnect Secure Mobility Client$'
+manage = false
+
+[[wm.rules]]
+app = '^AmneziaVPN$'
+manage = false
+
+[[wm.rules]]
+app = '^Yandex.Music$'
+manage = false
+
+[[wm.rules]]
+app = '^qemu-system-aarch64$'
+manage = false
+
+[[wm.rules]]
+label = "macfeh"
+app = '^macfeh$'
+manage = false
+
+[[wm.rules]]
+label = "app_store"
+app = '^App Store$'
+manage = false
+
+[[wm.rules]]
+label = "activity_monitor"
+app = '^Activity Monitor$'
+manage = false
+
+[[wm.rules]]
+label = "calculator"
+app = '^Calculator$'
+manage = false
+
+[[wm.rules]]
+label = "dictionary"
+app = '^Dictionary$'
+manage = false
+
+[[wm.rules]]
+label = "software_update"
+title = 'Software Update'
+manage = false
+
+[[wm.rules]]
+label = "about_this_mac"
+app = 'System Information'
+title = 'About This Mac'
+manage = false
+
+# =====================================================================
+# Space placement rules (from add_windows_arrange_rules.sh)
+# Prefix '^' on space means follow focus to that space on window creation.
+# =====================================================================
+
+# Coding context
+[[wm.rules]]
+label = "cursor_placement"
+app = '^Cursor$'
+space = "^C"
+
+[[wm.rules]]
+label = "outlook_calendar_placement"
+app = '^Microsoft Outlook$'
+title = '^Calendar$'
+space = "^C"
+
+# Messengers
+[[wm.rules]]
+label = "telegram_placement"
+app = '^Telegram$'
+space = "^G"
+
+[[wm.rules]]
+label = "whatsapp_placement"
+app = 'WhatsApp$'
+space = "^G"
+
+[[wm.rules]]
+label = "mattermost_placement"
+app = '^Mattermost$'
+space = "^G"
+
+# Minor / background apps on space 9 (float)
+[[wm.rules]]
+label = "yamusic_placement"
+app = '^Yandex.Music$'
+space = "^9"
+
+[[wm.rules]]
+label = "folx_placement"
+app = '^Folx$'
+space = "^9"
+
+[[wm.rules]]
+label = "brainfm_placement"
+app = '^Brain\.fm$'
+space = "^9"
+
+[[wm.rules]]
+label = "raycast_placement"
+app = '^Raycast$'
+space = "^9"
+
+[[wm.rules]]
+label = "obs_placement"
+app = '^OBS Studio$'
+space = "^9"
+
+# Mail context
+[[wm.rules]]
+label = "outlook_remaining_placement"
+app = '^Microsoft Outlook$'
+title_not = '^Calendar$'
+space = "^M"
+
+[[wm.rules]]
+label = "gmail_placement"
+app = '^Gmail$'
+space = "^M"
+
+# Video conferences
+[[wm.rules]]
+label = "ktalk_placement"
+app = '^Толк$'
+space = "^V"
+
+[[wm.rules]]
+label = "zoom_placement"
+app = '^zoom\.us$'
+space = "^V"
+
+[[wm.rules]]
+label = "googlemeet_placement"
+app = '^Google Meet$'
+space = "^V"
+
+[[wm.rules]]
+label = "yandextelemost_placement"
+app = '^Yandex Telemost$'
+space = "^V"
+
+# Single-window personal shortcut apps
+[[wm.rules]]
+label = "bitwarden_placement"
+app = '^Bitwarden$'
+space = "^16"
+
+[[wm.rules]]
+label = "obsidian_placement"
+app = '^Obsidian$'
+space = "^16"
+
+# =====================================================================
+# One-shot startup placement rules
+# =====================================================================
+
+[[wm.rules]]
+label = "ghostty_startup"
+app = '^Ghostty$'
+space = "T"
+one_shot = true
+
+[[wm.rules]]
+label = "safari_startup"
+app = '^Safari$'
+space = "^B"
+one_shot = true

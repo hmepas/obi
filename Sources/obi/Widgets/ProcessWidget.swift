@@ -1,4 +1,5 @@
 import AppKit
+import ObiWMCore
 
 /// Windows of the focused space (any display) as app icons, preceded by the space layout badge
 /// and the Hammerspoon mode badge read from the mode file.
@@ -12,8 +13,7 @@ final class ProcessWidget: Widget {
     private let stack = NSStackView()
     var view: NSView { stack }
     private var ctx: Context!
-    private var sub: YabaiStore.Subscription?
-    private var eventSub: Events.Subscription?
+    private var sub: WMStore.Subscription?
     private var mode = Mode(mode: "", color: "")
     private var watcher: DispatchSourceFileSystemObject?
 
@@ -30,18 +30,12 @@ final class ProcessWidget: Widget {
         self.ctx = ctx
         readMode()
         watchModeFile()
-        sub = ctx.yabai.subscribe { [weak self] snap in self?.render(snap) }
-        eventSub = ctx.events.on { [weak self] event in
-            guard case .mode = event, let self else { return }
-            self.readMode()
-            self.render(ctx.yabai.snapshot)
-        }
-        render(ctx.yabai.snapshot)
+        sub = ctx.wm.subscribe { [weak self] snap in self?.render(snap) }
+        render(ctx.wm.snapshot)
     }
 
     func stop() {
         sub?.cancel()
-        eventSub?.cancel()
         watcher?.cancel()
         watcher = nil
     }
@@ -62,7 +56,7 @@ final class ProcessWidget: Widget {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
                 guard let self else { return }
                 self.readMode()
-                self.render(self.ctx.yabai.snapshot)
+                self.render(self.ctx.wm.snapshot)
             }
             if flags.contains(.delete) || flags.contains(.rename) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.watchModeFile() }
@@ -123,7 +117,7 @@ final class ProcessWidget: Widget {
                 app: w.app, pid: w.pid, size: theme.metrics.iconSize,
                 tint: w.hasFocus ? theme.roles.focusedText : theme.roles.pillText, symbols: symbols
             ))
-            pill.onClick = { [weak self] _ in self?.ctx.yabai.client.focusWindow(id: w.id) }
+            pill.onClick = { [weak self] _ in self?.ctx.wm.focusWindow(id: w.id) }
             stack.addArrangedSubview(pill)
         }
         stack.isHidden = false

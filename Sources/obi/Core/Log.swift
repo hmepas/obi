@@ -1,16 +1,16 @@
 import Foundation
 
-/// Appends timestamped lines to ~/Library/Logs/obi.log and mirrors them to stderr.
+/// Appends timestamped lines to ~/Library/Logs/obi.log (or `$OBI_LOG`) and mirrors them to stderr.
 final class Log {
     private let handle: FileHandle?
     private let queue = DispatchQueue(label: "obi.log")
     private let formatter: DateFormatter = {
         let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
         return f
     }()
 
-    init(path: String = "~/Library/Logs/obi.log") {
+    init(path: String = ProcessInfo.processInfo.environment["OBI_LOG"] ?? "~/Library/Logs/obi.log") {
         let expanded = (path as NSString).expandingTildeInPath
         if !FileManager.default.fileExists(atPath: expanded) {
             FileManager.default.createFile(atPath: expanded, contents: nil)

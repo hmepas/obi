@@ -1,14 +1,13 @@
 import Foundation
+import ObiWMCore
 
-/// launchd agent management: `obi install` / `obi uninstall`. Both are idempotent.
+/// launchd agent management: `obi install` / `obi uninstall`.
 enum Install {
     static let label = "com.hmepas.obi"
     static var plistPath: String { ("~/Library/LaunchAgents/\(label).plist" as NSString).expandingTildeInPath }
     static var domain: String { "gui/\(getuid())" }
 
     static func install() -> Int32 {
-        // Not argv[0]: when invoked through PATH it is a bare "obi" and cwd-relative resolution
-        // points launchd at a file that does not exist (EX_CONFIG, agent never starts).
         let absolute = Bundle.main.executableURL!.resolvingSymlinksInPath().path
         let log = ("~/Library/Logs/obi.log" as NSString).expandingTildeInPath
         let plist = """
@@ -26,6 +25,7 @@ enum Install {
         </dict>
         </plist>
         """
+
         _ = launchctl(["bootout", "\(domain)/\(label)"])
         do {
             try FileManager.default.createDirectory(atPath: (plistPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true)

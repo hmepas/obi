@@ -1,4 +1,5 @@
 import AppKit
+import ObiWMCore
 
 /// All spaces of all displays as pills: label (or index) + one icon per app with windows there.
 /// Click focuses the space, Alt+click renames its label inline.
@@ -7,7 +8,7 @@ final class SpacesWidget: Widget {
     private let stack = NSStackView()
     var view: NSView { stack }
     private var ctx: Context!
-    private var sub: YabaiStore.Subscription?
+    private var sub: WMStore.Subscription?
 
     init(theme: Theme) {
         self.theme = theme
@@ -20,8 +21,8 @@ final class SpacesWidget: Widget {
 
     func start(_ ctx: Context) {
         self.ctx = ctx
-        sub = ctx.yabai.subscribe { [weak self] snap in self?.render(snap) }
-        render(ctx.yabai.snapshot)
+        sub = ctx.wm.subscribe { [weak self] snap in self?.render(snap) }
+        render(ctx.wm.snapshot)
     }
 
     func stop() {
@@ -102,12 +103,11 @@ final class SpacesWidget: Widget {
             guard let self, let pill else { return }
             if event.modifierFlags.contains(.option) {
                 InlineEditor.present(over: pill, text: space.label, theme: self.theme) { [weak self] text in
-                    self?.ctx.yabai.client.label(spaceIndex: space.index, text)
-                    self?.ctx.yabai.refresh(.spaces)
+                    self?.ctx.wm.label(spaceIndex: space.index, text)
                 }
                 _ = label
             } else if !space.hasFocus {
-                self.ctx.yabai.client.focusSpace(index: space.index)
+                self.ctx.wm.focusSpace(index: space.index)
             }
         }
         return pill

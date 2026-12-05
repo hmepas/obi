@@ -371,6 +371,8 @@ public struct Config: Equatable, Sendable {
     }
     public var spacesExclude: [String] { section("spaces").strings("exclude", []) }
     public var spacesShowExcludedWhenFocused: Bool { section("spaces").bool("show_excluded_when_focused", false) }
+    /// Floating windows in the process strip: no pill, a drop shadow instead.
+    public var spacesFloatShadow: Bool { section("spaces").bool("float_shadow", true) }
     public var appIcons: [String: String] {
         Dictionary(section("icons").stringEntries.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
     }

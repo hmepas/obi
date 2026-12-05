@@ -144,6 +144,15 @@ final class ConfigTests: XCTestCase {
         XCTAssertTrue(cfg.spacesShowExcludedWhenFocused)
     }
 
+    func testSpacesFloatShadow() throws {
+        XCTAssertTrue(Config().spacesFloatShadow)
+        let cfg = try Config.parse("""
+        [spaces]
+        float_shadow = false
+        """)
+        XCTAssertFalse(cfg.spacesFloatShadow)
+    }
+
     func testColorParsing() {
         XCTAssertEqual(BordersConfig.parseARGBColor("#e1e3e4"), 0xffe1e3e4)
         XCTAssertEqual(BordersConfig.parseARGBColor("0xffe1e3e4"), 0xffe1e3e4)

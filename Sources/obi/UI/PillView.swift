@@ -13,6 +13,8 @@ class PillView: NSView {
     var ring: NSColor? { didSet { needsDisplay = true } }
     /// Ring drawn while the pointer is over the pill (simple-bar's hover-ring).
     var hoverRing: NSColor? { didSet { needsDisplay = true } }
+    /// No background, a drop shadow under the content instead: the content looks lifted off the bar.
+    var floats = false { didSet { needsDisplay = true } }
     private var hovered = false { didSet { needsDisplay = true } }
 
     private var trackingArea: NSTrackingArea?
@@ -46,10 +48,16 @@ class PillView: NSView {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        layer?.backgroundColor = background.cgColor
+        layer?.backgroundColor = floats ? NSColor.clear.cgColor : background.cgColor
         let border = (hovered ? hoverRing : nil) ?? ring
         layer?.borderColor = border?.cgColor
         layer?.borderWidth = border == nil ? 0 : (hovered && hoverRing != nil ? 1.5 : 1)
+        // The shadow follows the content's alpha; masking to bounds would clip it.
+        layer?.masksToBounds = !floats
+        layer?.shadowOpacity = floats ? 0.6 : 0
+        layer?.shadowRadius = 2
+        layer?.shadowOffset = CGSize(width: 0, height: -1.5)
+        layer?.shadowColor = NSColor.black.cgColor
     }
 
     override func updateTrackingAreas() {

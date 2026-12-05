@@ -119,13 +119,24 @@ final class ProcessWidget: Widget {
                 return a.id < b.id
             }
         let symbols = ctx.config.appIcons
+        let floatShadow = ctx.config.spacesFloatShadow
         for w in windows {
             let pill = PillView(theme: theme)
-            pill.background = w.hasFocus ? theme.roles.focusedBg : theme.roles.pillBg
-            pill.stack.addArrangedSubview(AppIcons.view(
-                app: w.app, pid: w.pid, size: theme.metrics.iconSize,
-                tint: w.hasFocus ? theme.roles.focusedText : theme.roles.pillText, symbols: symbols
-            ))
+            if floatShadow && w.isFloating {
+                // No pill to carry focus: the accent tints the glyph, unfocused icons are dimmed.
+                pill.floats = true
+                pill.stack.addArrangedSubview(AppIcons.view(
+                    app: w.app, pid: w.pid, size: theme.metrics.iconSize,
+                    tint: w.hasFocus ? theme.roles.focusedBg : theme.roles.pillText,
+                    alpha: w.hasFocus ? 1 : 0.5, symbols: symbols
+                ))
+            } else {
+                pill.background = w.hasFocus ? theme.roles.focusedBg : theme.roles.pillBg
+                pill.stack.addArrangedSubview(AppIcons.view(
+                    app: w.app, pid: w.pid, size: theme.metrics.iconSize,
+                    tint: w.hasFocus ? theme.roles.focusedText : theme.roles.pillText, symbols: symbols
+                ))
+            }
             pill.onClick = { [weak self] _ in self?.ctx.wm.focusWindow(id: w.id) }
             stack.addArrangedSubview(pill)
         }

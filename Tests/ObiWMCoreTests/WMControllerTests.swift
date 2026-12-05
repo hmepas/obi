@@ -254,6 +254,72 @@ final class WMControllerTests: XCTestCase {
         h.checkInvariants()
     }
 
+    private func twoDisplays() -> FakeWorld {
+        FakeWorld(
+            displays: [
+                SystemDisplay(id: 1, uuid: "D1", frame: Frame(x: 0, y: 0, w: 1440, h: 900)),
+                SystemDisplay(id: 2, uuid: "D2", frame: Frame(x: 1440, y: 0, w: 1920, h: 1080)),
+            ],
+            spacesPerDisplay: [3, 2]
+        )
+    }
+
+    /// The target is already visible on the other display, and empty: obi clicks that display.
+    /// macOS sends no space change for it, so obi confirms on a timer, without another command.
+    func testFocusingEmptySpaceVisibleOnOtherDisplayIsConfirmed() {
+        let world = twoDisplays()
+        world.focused = world.addExistingWindow(pid: 1, app: "A", space: 10)
+        let h = Harness(world: world, labels: ["s1", "s2", "s3", "s4", "s5"])
+        var published: [Snapshot] = []
+        h.wm.subscribe { published.append($0) }
+
+        XCTAssertTrue(h.wm.focusSpace(.label("s4")))
+        h.pump()
+        h.advance(by: 0.5)
+        XCTAssertEqual(world.calls.activateDisplay, ["D2"])
+        XCTAssertEqual(world.activeSpace, 20)
+        XCTAssertEqual(h.wm.focusedSpaceID, 20, "active space follows the display focus")
+        XCTAssertEqual(published.last?.spaces.first(where: \.hasFocus)?.label, "s4", "bar updated without another command")
+        XCTAssertEqual(h.wm.recentSpaceID, 10)
+        XCTAssertFalse(h.wm.focusSpace(.label("s4")), "already focused")
+        h.checkInvariants()
+    }
+
+    /// Swiping a display without focus leaves focus on the other display: obi gives it focus
+    /// once the swipe lands, so one command is enough.
+    func testSwipeOnDisplayWithoutFocusAlsoFocusesThatDisplay() {
+        let world = twoDisplays()
+        let a = world.addExistingWindow(pid: 1, app: "A", space: 10)
+        world.focused = a
+        let h = Harness(world: world, labels: ["s1", "s2", "s3", "s4", "s5"])
+        world.userSwitchSpace(to: 12)
+        h.pump()
+        world.userSwitchSpace(to: 20)
+        h.pump()
+        XCTAssertEqual(h.wm.focusedSpaceID, 20)
+
+        XCTAssertTrue(h.wm.focusSpace(.label("s1")))
+        h.pump()
+        XCTAssertEqual(world.calls.focusSpace.count, 1)
+        XCTAssertEqual(world.activeSpace, 10)
+        XCTAssertEqual(h.wm.focusedSpaceID, 10)
+        XCTAssertEqual(h.wm.focusedWindowID, a)
+        XCTAssertEqual(h.wm.recentSpaceID, 20)
+        h.checkInvariants()
+
+        // Same with an empty target: confirmed on the timer.
+        world.userSwitchSpace(to: 11)
+        h.pump()
+        world.userSwitchSpace(to: 21)
+        h.pump()
+        XCTAssertTrue(h.wm.focusSpace(.label("s3")))
+        h.pump()
+        h.advance(by: 0.5)
+        XCTAssertEqual(world.activeSpace, 12)
+        XCTAssertEqual(h.wm.focusedSpaceID, 12)
+        h.checkInvariants()
+    }
+
     // MARK: - Layout
 
     func testHiddenSpacesAreLaidOutWhenShown() {
@@ -475,6 +541,26 @@ final class WMControllerTests: XCTestCase {
         XCTAssertEqual(h.wm.displays.first?.frame, Frame(x: 0, y: 0, w: 1710, h: 1112))
     }
 
+    func testFractionalUsableFrameSnapsEdgesInward() {
+        // Real notch display: NSScreen.visibleFrame is 1074.5 pt tall (menu bar 37.5 pt).
+        let world = FakeWorld(displays: [SystemDisplay(id: 1, uuid: "D1", frame: Frame(x: 0, y: 0, w: 1710, h: 1112),
+                                                       usableFrame: Frame(x: 0, y: 37.5, w: 1710, h: 1074.5))], spacesPerDisplay: [1])
+        let w1 = world.addExistingWindow(pid: 1, app: "Ghostty", space: 10)
+        world.focused = w1
+        let h = Harness(world: world, config: config(layout: .bsp))
+        XCTAssertEqual(world.windows[w1]?.frame, Frame(x: 4, y: 40, w: 1702, h: 1068))
+
+        let w2 = world.openWindow(pid: 1, app: "Ghostty")
+        h.pump()
+        world.focused = w2
+        let w3 = world.openWindow(pid: 1, app: "Ghostty")
+        h.pump()
+        XCTAssertEqual(world.windows[w1]?.frame, Frame(x: 4, y: 40, w: 847, h: 1068))
+        XCTAssertEqual(world.windows[w2]?.frame, Frame(x: 859, y: 40, w: 847, h: 530))
+        XCTAssertEqual(world.windows[w3]?.frame, Frame(x: 859, y: 578, w: 847, h: 530))
+        h.checkInvariants()
+    }
+
     func testMinimizeAndHideRemoveFromLayoutAndRestore() {
         let h = Harness(config: config(layout: .bsp))
         let a = h.world.openWindow(pid: 1, app: "A")
@@ -583,6 +669,7 @@ final class WMControllerTests: XCTestCase {
         h.pump()
         XCTAssertTrue(h.wm.focusDisplay(.index(2)))
         h.pump()
+        h.advance(by: 0.5) // no event for a display focus change: confirmed on the timer
         XCTAssertEqual(world.calls.activateDisplay, ["D2"])
         XCTAssertNil(h.wm.focusedWindowID)
         h.checkInvariants()
@@ -731,6 +818,7 @@ final class WMControllerTests: XCTestCase {
         // label: picks the label, wherever it is (label "5" is index 5 on display 2, "4" is index 4).
         XCTAssertEqual(d.execute(["-m", "space", "--focus", "label:4"]).exitCode, 0)
         h.pump()
+        h.advance(by: 0.5) // label 4 is visible on display 2: display focus, confirmed on the timer
         XCTAssertEqual(h.wm.resolveSpace(.focused)?.label, "4")
         let q = d.execute(["-m", "query", "--spaces", "--space", "label:C"])
         XCTAssertTrue(q.stdout.contains("\"label\" : \"C\""))

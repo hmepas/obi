@@ -6,6 +6,7 @@ mode_file = "~/Library/Caches/obi/mode"
 
 [spaces]
 exclude = ["16", "C", "M", "V", "T", "G", "B"]
+show_excluded_when_focused = true  # label pill after the layout badge when an excluded space is focused
 apps_exclude = ["Wispr Flow"]
 
 [icons]

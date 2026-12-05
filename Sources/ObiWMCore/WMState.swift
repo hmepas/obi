@@ -167,6 +167,27 @@ public enum SpaceSwitchState: Equatable, Sendable {
     case idle
     /// `queued`: the latest request that arrived while this gesture runs.
     case switching(SpaceRequest, startedAt: Double, queued: SpaceRequest?)
+    /// The target is visible on a display without focus, and obi has given that display focus.
+    /// macOS reports no space change for this, so it is confirmed by re-reading the active
+    /// space (on a timer, or on a focus event), or given up after the timeout.
+    case focusingDisplay(SpaceRequest, startedAt: Double, queued: SpaceRequest?)
+
+    /// The running request, whichever kind, or nil when idle.
+    var inFlight: (request: SpaceRequest, startedAt: Double, queued: SpaceRequest?)? {
+        switch self {
+        case .idle: return nil
+        case let .switching(r, startedAt, queued), let .focusingDisplay(r, startedAt, queued): return (r, startedAt, queued)
+        }
+    }
+
+    /// The same state with its request and queue replaced.
+    func with(_ request: SpaceRequest, queued: SpaceRequest?) -> SpaceSwitchState {
+        switch self {
+        case .idle: return .idle
+        case let .switching(_, startedAt, _): return .switching(request, startedAt: startedAt, queued: queued)
+        case let .focusingDisplay(_, startedAt, _): return .focusingDisplay(request, startedAt: startedAt, queued: queued)
+        }
+    }
 }
 
 /// What the last frame request for a window produced. Lets the flush skip windows that

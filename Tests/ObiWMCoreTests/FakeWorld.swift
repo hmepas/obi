@@ -28,6 +28,8 @@ final class FakeBorderPresenter: BorderPresenter {
 /// - dock swipes complete later (on `pump`), or never (`gestureMode = .dropped`);
 /// - setting a frame echoes a frame-changed event, and terminals snap to a character grid;
 /// - focusing a window on a hidden space makes "macOS" switch spaces by itself;
+/// - a swipe on a display without focus leaves focus where it was, and activating a display
+///   (warp and click) moves focus later, without any space-changed event;
 /// - an application can launch with windows that never produce a window-created event;
 /// - focus events can arrive before the window-created event;
 /// - every backend call is counted, so tests can assert that events stay incremental.
@@ -93,6 +95,8 @@ final class FakeWorld: SystemBackend {
 
     var queue: [Event] = []
     private var pendingGestures: [(displayUUID: String, target: Int)] = []
+    /// Displays clicked by `activateDisplay`: macOS handles the click later, silently.
+    private var pendingActivations: [String] = []
     var calls = Calls()
     var mcOpenCount = 0
     var mcCloseCount = 0
@@ -339,11 +343,21 @@ final class FakeWorld: SystemBackend {
     /// Fails the test if events keep generating events: a feedback loop.
     func pump(into wm: WMController, limit: Int = 500, file: StaticString = #filePath, line: UInt = #line) {
         var delivered = 0
-        while !queue.isEmpty || !pendingGestures.isEmpty {
+        while !queue.isEmpty || !pendingGestures.isEmpty || !pendingActivations.isEmpty {
+            if queue.isEmpty, !pendingActivations.isEmpty {
+                // The click gives the display focus; macOS reports no space change for it.
+                let uuid = pendingActivations.removeFirst()
+                if let sid = visibleSpace(onDisplay: uuid) {
+                    activeSpace = sid
+                    focused = topWindow(onSpace: sid)
+                }
+                continue
+            }
             if queue.isEmpty {
-                // A synthetic dock swipe changes the space but leaves keyboard focus where it was.
+                // A synthetic dock swipe changes the space but leaves keyboard focus where it was,
+                // and display focus too: swiping a display without focus does not give it focus.
                 let g = pendingGestures.removeFirst()
-                show(space: g.target, keepFocus: true)
+                show(space: g.target, activate: displayUUID(ofSpace: activeSpace) == g.displayUUID, keepFocus: true)
                 continue
             }
             let ev = queue.removeFirst()
@@ -352,6 +366,7 @@ final class FakeWorld: SystemBackend {
                 XCTFail("event storm: more than \(limit) events without settling", file: file, line: line)
                 queue.removeAll()
                 pendingGestures.removeAll()
+                pendingActivations.removeAll()
                 return
             }
             switch ev {
@@ -492,10 +507,7 @@ final class FakeWorld: SystemBackend {
 
     func activateDisplay(uuid: String) {
         calls.activateDisplay.append(uuid)
-        guard let sid = visibleSpace(onDisplay: uuid) else { return }
-        activeSpace = sid
-        focused = topWindow(onSpace: sid)
-        queue.append(.spaceChanged)
+        pendingActivations.append(uuid)
     }
 
     func warpMouse(x: Double, y: Double) { cursor = (x, y) }

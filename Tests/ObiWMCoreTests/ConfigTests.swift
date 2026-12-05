@@ -132,6 +132,16 @@ final class ConfigTests: XCTestCase {
         XCTAssertTrue(borders.blacklist.contains("raycast"))
     }
 
+    func testSpacesShowExcludedWhenFocused() throws {
+        XCTAssertFalse(Config().spacesShowExcludedWhenFocused)
+        let cfg = try Config.parse("""
+        [spaces]
+        exclude = ["T"]
+        show_excluded_when_focused = true
+        """)
+        XCTAssertTrue(cfg.spacesShowExcludedWhenFocused)
+    }
+
     func testColorParsing() {
         XCTAssertEqual(BordersConfig.parseARGBColor("#e1e3e4"), 0xffe1e3e4)
         XCTAssertEqual(BordersConfig.parseARGBColor("0xffe1e3e4"), 0xffe1e3e4)

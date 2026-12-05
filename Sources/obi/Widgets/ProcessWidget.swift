@@ -1,7 +1,8 @@
 import AppKit
 import ObiWMCore
 
-/// Windows of the focused space (any display) as app icons, preceded by the space layout badge
+/// Windows of the focused space (any display) as app icons, preceded by the space layout badge,
+/// the space label when the space is hidden from SpacesWidget (`[spaces] show_excluded_when_focused`),
 /// and the Hammerspoon mode badge read from the mode file.
 final class ProcessWidget: Widget {
     private struct Mode: Decodable {
@@ -90,6 +91,14 @@ final class ProcessWidget: Widget {
         layout.background = theme.roles.layoutBadgeBg
         _ = layout.addLabel(space.type, color: theme.roles.layoutBadgeText)
         stack.addArrangedSubview(layout)
+
+        // An excluded space has no pill in SpacesWidget; name it here so the user still sees where they are.
+        if ctx.config.spacesShowExcludedWhenFocused && ctx.config.spacesExclude.contains(space.label) {
+            let pill = PillView(theme: theme, paddingH: theme.metrics.spacePaddingH)
+            pill.background = theme.roles.focusedBg
+            _ = pill.addLabel(space.label.isEmpty ? String(space.index) : space.label, color: theme.roles.focusedText)
+            stack.addArrangedSubview(pill)
+        }
 
         let modeName = mode.mode.trimmingCharacters(in: .whitespaces)
         if !modeName.isEmpty && modeName != "default" {

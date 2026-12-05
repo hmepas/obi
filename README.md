@@ -180,6 +180,7 @@ blacklist = ["Raycast"]
 
 [spaces]                            # bar: which spaces to show
 exclude = ["16"]
+show_excluded_when_focused = false  # true: label pill after the layout badge on an excluded space
 apps_exclude = ["Wispr Flow"]
 
 [widgets.cpu]

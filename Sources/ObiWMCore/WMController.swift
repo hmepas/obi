@@ -82,6 +82,8 @@ public final class WMController {
 
     /// A dock swipe that has not produced a space-changed event by then is given up.
     public var spaceSwitchTimeout: Double = 1.0
+    /// How often a display focus change is re-checked (macOS sends no event for it).
+    public var displayFocusCheckDelay: Double = 0.1
     /// Title rules re-run on title changes only this long after a window appears
     /// (apps often create a window first and set its title a moment later).
     public var titleRuleGrace: Double = 5.0
@@ -323,6 +325,8 @@ public final class WMController {
             ev("window_focused wid=\(id) not tracked yet, remembered")
             lostFocusWindowID = id
         }
+        // Focusing a window on another display is how display focus usually lands.
+        if case .focusingDisplay = switchState { advanceSpaceSwitch() }
         commit()
     }
 
@@ -512,12 +516,18 @@ public final class WMController {
     }
 
     public func usableFrame(forDisplayFrame base: Frame) -> Frame {
-        base.inset(
+        let f = base.inset(
             top: wmConfig.topPadding + wmConfig.externalBarTop,
             bottom: wmConfig.bottomPadding + wmConfig.externalBarBottom,
             left: wmConfig.leftPadding,
             right: wmConfig.rightPadding
         )
+        // NSScreen.visibleFrame can be fractional (notch menu bar is 37.5 pt). The system snaps a
+        // window's origin to whole points but keeps its size, so a fractional container pushes the
+        // bottom edge past the usable area. Snap the edges inward to whole points; sizes follow.
+        let minX = f.x.rounded(.up), minY = f.y.rounded(.up)
+        let maxX = max(minX, (f.x + f.w).rounded(.down)), maxY = max(minY, (f.y + f.h).rounded(.down))
+        return Frame(x: minX, y: minY, w: maxX - minX, h: maxY - minY)
     }
 
     private func container(forSpace sid: Int) -> Frame {
@@ -716,7 +726,7 @@ public final class WMController {
     /// space being left: two quick `--focus next` presses move two spaces, and `recent` goes
     /// back to where the swipe started.
     private func resolveSpaceForFocus(_ selector: SpaceSelector) -> Space? {
-        guard case let .switching(current, _, queued) = switchState else { return resolveSpace(selector) }
+        guard case let (current, _, queued)? = switchState.inFlight else { return resolveSpace(selector) }
         let heading = queued?.space ?? current.space
         switch selector {
         case .focused:
@@ -739,9 +749,9 @@ public final class WMController {
     @discardableResult
     public func focusDisplay(_ selector: DisplaySelector) -> Bool {
         refreshTopology()
-        guard let target = resolveDisplay(selector), !target.hasFocus else { return false }
-        let ok = focusDisplayInternal(uuid: target.uuid)
-        refreshTopology()
+        guard let target = resolveDisplay(selector), !target.hasFocus,
+              let sp = topology.visibleSpace(onDisplay: target.uuid) else { return false }
+        let ok = requestSpaceFocus(sp.id, focusAfter: nil)
         commit()
         return ok
     }
@@ -1214,13 +1224,13 @@ public final class WMController {
             return false
         }
         let now = clock.nowSeconds()
-        if case let .switching(current, startedAt, _) = switchState {
+        if case let (current, startedAt, _)? = switchState.inFlight {
             if now - startedAt < spaceSwitchTimeout {
                 let request = SpaceRequest(space: targetID, focusAfter: focusAfter)
                 if current.space == targetID {
-                    switchState = .switching(SpaceRequest(space: targetID, focusAfter: focusAfter ?? current.focusAfter), startedAt: startedAt, queued: nil)
+                    switchState = switchState.with(SpaceRequest(space: targetID, focusAfter: focusAfter ?? current.focusAfter), queued: nil)
                 } else {
-                    switchState = .switching(current, startedAt: startedAt, queued: request)
+                    switchState = switchState.with(current, queued: request)
                     logInfo("switch: queued \(spaceTag(targetID)) behind \(spaceTag(current.space))")
                 }
                 return true
@@ -1232,7 +1242,11 @@ public final class WMController {
         if target.isCurrent {
             if let f = focusAfter, tracked[f] != nil { return focusWindowNow(f) }
             if targetID == topology.activeSpaceID { return false } // yabai contract: already focused
-            return focusDisplayInternal(uuid: display.uuid)
+            guard focusDisplayInternal(uuid: display.uuid) else { return false }
+            switchState = .focusingDisplay(SpaceRequest(space: targetID, focusAfter: focusAfter), startedAt: now, queued: nil)
+            logInfo("switch: \(topology.activeSpaceID.map(spaceTag) ?? "?") -> \(spaceTag(targetID)) by display focus")
+            scheduleTimer?(displayFocusCheckDelay)
+            return true
         }
 
         let onDisplay = topology.spaces(onDisplay: display.uuid)
@@ -1253,18 +1267,42 @@ public final class WMController {
     }
 
     private func advanceSpaceSwitch() {
-        guard case let .switching(current, startedAt, queued) = switchState else { return }
-        let arrived = topology.isVisible(spaceID: current.space)
-        guard arrived || clock.nowSeconds() - startedAt >= spaceSwitchTimeout else { return }
-        switchState = .idle
-        switchOrigin = nil
-        if arrived {
-            if let f = current.focusAfter, tracked[f] != nil { _ = focusWindowNow(f) }
-        } else {
-            logInfo("switch: \(spaceTag(current.space)) timed out")
-        }
-        if let q = queued, q.space != current.space || q.focusAfter != nil {
-            _ = requestSpaceFocus(q.space, focusAfter: q.focusAfter)
+        switch switchState {
+        case .idle:
+            return
+        case let .switching(current, startedAt, queued):
+            let arrived = topology.isVisible(spaceID: current.space)
+            guard arrived || clock.nowSeconds() - startedAt >= spaceSwitchTimeout else { return }
+            switchState = .idle
+            switchOrigin = nil
+            let next = queued.flatMap { $0.space != current.space || $0.focusAfter != nil ? $0 : nil }
+            if arrived {
+                if let f = current.focusAfter, tracked[f] != nil {
+                    _ = focusWindowNow(f)
+                } else if next == nil, topology.activeSpaceID != current.space {
+                    // The swipe moved a display without focus: macOS keeps focus on the other one.
+                    _ = requestSpaceFocus(current.space, focusAfter: nil)
+                }
+            } else {
+                logInfo("switch: \(spaceTag(current.space)) timed out")
+            }
+            if let q = next { _ = requestSpaceFocus(q.space, focusAfter: q.focusAfter) }
+        case let .focusingDisplay(current, startedAt, queued):
+            refreshTopology()
+            let arrived = topology.activeSpaceID == current.space
+            guard arrived || clock.nowSeconds() - startedAt >= spaceSwitchTimeout else {
+                scheduleTimer?(displayFocusCheckDelay)
+                return
+            }
+            switchState = .idle
+            if arrived {
+                if let f = current.focusAfter, tracked[f] != nil { _ = focusWindowNow(f) } else { refreshFocusFromSystem() }
+            } else {
+                logInfo("switch: display focus for \(spaceTag(current.space)) timed out")
+            }
+            if let q = queued, q.space != current.space || q.focusAfter != nil {
+                _ = requestSpaceFocus(q.space, focusAfter: q.focusAfter)
+            }
         }
     }
 

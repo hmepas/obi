@@ -131,6 +131,8 @@ final class SimulationTests: XCTestCase {
             actions.append("\(step): \(action)")
             h.pump()
             if rng.next() % 3 == 0 { h.advance(by: 0.5) } // sometimes let timers (drag settle, switch timeout) fire
+            // Display focus has no event: it is confirmed (or given up) on a timer.
+            for _ in 0..<20 where h.wm.switchState != .idle { h.advance(by: 0.1) }
             h.checkInvariants()
             if (testRun?.failureCount ?? 0) > failuresBefore {
                 print("simulation seed=\(seed) layout=\(layout) failed after:\n" + actions.suffix(25).joined(separator: "\n"))

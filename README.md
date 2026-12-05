@@ -63,22 +63,41 @@ instead of crashing the app, and `obi wm selftest` lists what went missing after
 
 ## Install
 
+Homebrew (Apple Silicon). The formula installs a prebuilt `obi.app` signed with a fixed
+certificate, so the Accessibility and Location grants survive upgrades.
+
 ```sh
-git clone https://github.com/hmepas/obi.git && cd obi
-cp examples/config.toml ~/.config/obi/config.toml     # edit to taste
+brew tap hmepas/formulae
+brew trust --tap hmepas/formulae                      # Homebrew ignores untrusted third-party taps
+brew install obi
+mkdir -p ~/.config/obi                                # optional: without a config obi uses defaults
+curl -fsSL https://raw.githubusercontent.com/hmepas/obi/main/examples/config.toml \
+  -o ~/.config/obi/config.toml                        # edit to taste
 yabai --stop-service; pkill -x borders                # if you come from yabai
-scripts/deploy.sh                                     # build, ~/Applications/obi.app, launchd agent
+brew services start obi
 ```
+
+On first start obi asks for Accessibility and waits until it is granted. The wifi widget needs
+Location access to show the network name (macOS 27.2+).
 
 obi does not install a `yabai` command. If your hotkeys and scripts call `yabai`, point it at
 obi yourself: invoked as `yabai`, the obi binary is a yabai-compatible CLI.
 
 ```sh
 mv /opt/homebrew/bin/yabai /opt/homebrew/bin/yabai.real      # keep the real one, if any
-ln -s ~/Applications/obi.app/Contents/MacOS/obi /opt/homebrew/bin/yabai
+ln -s /opt/homebrew/opt/obi/obi.app/Contents/MacOS/obi /opt/homebrew/bin/yabai
 ```
 
-Roll back: `obi uninstall` removes the launchd agent; restore `yabai.real` if you moved it.
+Roll back: `brew services stop obi && brew uninstall obi`; restore `yabai.real` if you moved it.
+
+### From source
+
+```sh
+git clone https://github.com/hmepas/obi.git && cd obi
+scripts/deploy.sh                                     # build, ~/Applications/obi.app, launchd agent
+```
+
+Do not run it next to the Homebrew service; `obi uninstall` removes the launchd agent again.
 
 `bundle.sh` signs with an identity named "obi Code Signing" if your keychain has one, else
 the first valid code-signing identity, else ad hoc. With a real certificate the designated
@@ -86,6 +105,10 @@ requirement is "bundle id + certificate", so Accessibility and Location grants s
 rebuilds; ad hoc signatures change with every build and macOS asks again. A self-signed
 certificate is enough (Keychain Access → Certificate Assistant → Create a Certificate, type
 "Code Signing"); it does not need to be trusted. `OBI_SIGN_IDENTITY` overrides the choice.
+
+Releases: `scripts/package.sh X.Y.Z` builds and signs `obi.app` and zips it for the GitHub
+release the formula downloads. Homebrew's build sandbox cannot read the login keychain, so the
+formula does not build from source.
 
 ## Trying it next to yabai
 

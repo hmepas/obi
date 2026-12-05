@@ -153,6 +153,7 @@ final class SocketIntegrationTests: XCTestCase {
 
         XCTAssertNotEqual(yabai("window", "--resize", "grow:-5").exitCode, 0)
         XCTAssertNotEqual(yabai("window", "--resize", "grow:abc").exitCode, 0)
+        XCTAssertNotEqual(yabai("window", "--resize", "grow:inf").exitCode, 0)
         d.h.checkInvariants()
     }
 

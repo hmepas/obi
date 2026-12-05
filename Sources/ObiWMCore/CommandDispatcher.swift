@@ -626,7 +626,7 @@ public final class CommandDispatcher {
 
     private func parseResizeSpec(_ raw: String) -> WindowResizeSpec? {
         let parts = raw.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-        if parts.count == 2, let step = Double(parts[1]), step > 0 {
+        if parts.count == 2, let step = Double(parts[1]), step.isFinite, step > 0 {
             switch parts[0] {
             case "grow": return .grow(step)
             case "shrink": return .grow(-step)

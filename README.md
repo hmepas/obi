@@ -108,7 +108,16 @@ certificate is enough (Keychain Access → Certificate Assistant → Create a Ce
 
 Releases: `scripts/package.sh X.Y.Z` builds and signs `obi.app` and zips it for the GitHub
 release the formula downloads. Homebrew's build sandbox cannot read the login keychain, so the
-formula does not build from source.
+formula does not build from source. Shipping a change to a Homebrew install:
+
+```sh
+# bump the version in Sources/obi/main.swift, commit "obi X.Y.Z"
+git tag vX.Y.Z && git push origin main vX.Y.Z
+scripts/package.sh X.Y.Z                              # prints the zip path and its sha256
+gh release create vX.Y.Z .build/dist/obi-X.Y.Z-arm64.zip --title vX.Y.Z --notes "..."
+# in hmepas/homebrew-formulae: scripts/update-formula.sh obi X.Y.Z, commit "obi X.Y.Z", push
+brew update && brew upgrade obi && brew services restart obi
+```
 
 ## Trying it next to yabai
 

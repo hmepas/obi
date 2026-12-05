@@ -89,7 +89,7 @@ case "-h", "--help", "help":
     print(usage)
     exit(0)
 case "--version", "-v":
-    print("obi-wm 0.2.1")
+    print("obi-wm 0.2.2")
     exit(0)
 case .some(let cmd) where !cmd.hasPrefix("--"):
     print("unknown command: \(cmd)\n\(usage)")

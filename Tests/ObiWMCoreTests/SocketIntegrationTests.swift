@@ -120,59 +120,39 @@ final class SocketIntegrationTests: XCTestCase {
         d.h.checkInvariants()
     }
 
-    func testCycleSpaceWindowsScriptContractOverSocket() throws {
+    func testFocusNextPrevOverSocket() throws {
         let d = try startMockDaemon(defaultLayout: .stack)
 
-        // cycle-space-windows.sh: query --windows --space, sort by id, focus the next one
-        let resp = yabai("query", "--windows", "--space")
-        XCTAssertEqual(resp.exitCode, 0, "stderr: \(resp.stderr)")
-        let wins = try JSONDecoder().decode([Window].self, from: Data(resp.stdout.utf8))
-            .filter { $0.isVisible }
-            .sorted { $0.id < $1.id }
-        XCTAssertEqual(wins.map(\.id), [d.ghostty, d.cursor, d.safari])
-
-        let cur = try JSONDecoder().decode(Window.self, from: Data(yabai("query", "--windows", "--window").stdout.utf8))
-        XCTAssertEqual(cur.id, d.ghostty)
-
-        XCTAssertEqual(yabai("window", "--focus", "\(d.cursor)").exitCode, 0)
+        // alt-n / alt-p: cycle the focused space's windows in id order, wrapping around
+        XCTAssertEqual(d.wm.focusedWindowID, d.ghostty)
+        XCTAssertEqual(yabai("window", "--focus", "next").exitCode, 0)
         d.h.pump()
-        let cur2 = try JSONDecoder().decode(Window.self, from: Data(yabai("query", "--windows", "--window").stdout.utf8))
-        XCTAssertEqual(cur2.id, d.cursor)
+        XCTAssertEqual(d.wm.focusedWindowID, d.cursor)
+        XCTAssertEqual(yabai("window", "--focus", "prev").exitCode, 0)
+        d.h.pump()
+        XCTAssertEqual(yabai("window", "--focus", "prev").exitCode, 0)
+        d.h.pump()
+        XCTAssertEqual(d.wm.focusedWindowID, d.safari)
+        d.h.checkInvariants()
     }
 
-    func testSmartResizeScriptContractIncludingUncleOverSocket() throws {
+    func testGrowShrinkIncludingUncleOverSocket() throws {
         let d = try startMockDaemon(defaultLayout: .bsp)
 
-        // smart-resize.sh grow on the focused window (horizontal first_child)
-        let win = try JSONDecoder().decode(Window.self, from: Data(yabai("query", "--windows", "--window").stdout.utf8))
-        XCTAssertFalse(win.isFloating)
-        XCTAssertEqual(win.splitType, "horizontal")
-        XCTAssertEqual(win.splitChild, "first_child")
-        let beforeH = win.frame.h
-        XCTAssertEqual(yabai("window", "--resize", "bottom:0:50").exitCode, 0)
+        // hyper-=: ghostty is the horizontal first child, growing moves its bottom edge
+        let beforeH = d.world.windows[d.ghostty]!.frame.h
+        XCTAssertEqual(yabai("window", "--resize", "grow:50").exitCode, 0)
         d.h.pump()
         XCTAssertGreaterThan(d.world.windows[d.ghostty]!.frame.h, beforeH + 40)
 
-        // shrink through the uncle (perpendicular split)
-        let uncleJSON = yabai("query", "--windows", "--window", "uncle")
-        XCTAssertEqual(uncleJSON.exitCode, 0)
-        let uncle = try JSONDecoder().decode(Window.self, from: Data(uncleJSON.stdout.utf8))
-        XCTAssertEqual(uncle.id, d.cursor)
-        XCTAssertEqual(uncle.splitType, "vertical")
-        XCTAssertEqual(uncle.splitChild, "second_child")
-        XCTAssertEqual(yabai("window", "uncle", "--resize", "left:50:0").exitCode, 0)
+        // cmd-alt-ctrl-=: shrink the uncle, the perpendicular split
+        let uncleW = d.world.windows[d.cursor]!.frame.w
+        XCTAssertEqual(yabai("window", "uncle", "--resize", "shrink:50").exitCode, 0)
         d.h.pump()
-        XCTAssertLessThan(d.world.windows[d.cursor]!.frame.w, uncle.frame.w - 40)
+        XCTAssertLessThan(d.world.windows[d.cursor]!.frame.w, uncleW - 40)
 
-        // floating window: abs:W:H
-        XCTAssertEqual(yabai("window", "--toggle", "float").exitCode, 0)
-        d.h.pump()
-        let flt = try JSONDecoder().decode(Window.self, from: Data(yabai("query", "--windows", "--window").stdout.utf8))
-        XCTAssertTrue(flt.isFloating)
-        XCTAssertEqual(yabai("window", "--resize", "abs:900:600").exitCode, 0)
-        d.h.pump()
-        XCTAssertEqual(d.world.windows[d.ghostty]!.frame.w, 900)
-        XCTAssertEqual(d.world.windows[d.ghostty]!.frame.h, 600)
+        XCTAssertNotEqual(yabai("window", "--resize", "grow:-5").exitCode, 0)
+        XCTAssertNotEqual(yabai("window", "--resize", "grow:abc").exitCode, 0)
         d.h.checkInvariants()
     }
 

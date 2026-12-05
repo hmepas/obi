@@ -51,6 +51,7 @@ final class ConfigTests: XCTestCase {
         left_padding = 6
         right_padding = 7
         external_bar_top = 35
+        focus_cycle_exclude = ["Wispr Flow"]
 
         [wm.spaces]
         rebalance_on_start = false
@@ -106,6 +107,7 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(wm.windowGap, 10)
         XCTAssertEqual(wm.topPadding, 3)
         XCTAssertEqual(wm.externalBarTop, 35)
+        XCTAssertEqual(wm.focusCycleExclude, ["wispr flow"])
 
         XCTAssertFalse(wm.spaces.rebalanceOnStart)
         XCTAssertEqual(wm.spaces.rebalanceDebounceMs, 5000)

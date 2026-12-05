@@ -58,8 +58,8 @@ then fix.
 ## 2. Socket contract
 
 `SocketIntegrationTests` starts the real Unix socket server over a `FakeWorld` and replays the
-Hammerspoon flows (`tryCmd` fallbacks, `seq` chains from `apps.lua`) and the helper scripts
-(`cycle-space-windows.sh`, `smart-resize.sh`, `finder-toggle.sh`, `new-ghostty-window.sh`).
+Hammerspoon flows (`tryCmd` fallbacks, `seq` chains from `apps.lua`, `--focus next|prev`,
+`--resize grow|shrink`) and the helper scripts (`finder-toggle.sh`, `new-ghostty-window.sh`).
 `CommandDispatcherTests` covers JSON output and exit codes the fallbacks depend on: focus at an
 edge fails, `--swap` on a floating window fails, `--rotate` outside BSP fails, focusing the
 current space fails.

@@ -13,6 +13,9 @@ public enum WindowFocusTarget: Equatable, Sendable {
     case stackPrev
     case stackFirst
     case stackLast
+    /// Every window on the focused space, tiled and floating, in id order, wrapping around.
+    case next
+    case prev
     case id(Int)
 }
 
@@ -39,6 +42,9 @@ public enum DisplaySelector: Equatable, Sendable {
 public enum WindowResizeSpec: Equatable, Sendable {
     case abs(w: Double, h: Double)
     case edge(Direction, dx: Double, dy: Double)
+    /// Grows the window by `step` (shrinks when negative) whatever side its split is on:
+    /// a tiled window moves its own split, a floating one changes both sides by `2 * step`.
+    case grow(Double)
 }
 
 public enum WindowMoveSpec: Equatable, Sendable {
@@ -786,6 +792,19 @@ public final class WMController {
             case .stackFirst: return view.stackFirst
             default: return view.stackLast
             }
+        case .next, .prev:
+            guard let sid = focusedSpaceID else { return nil }
+            let exclude = wmConfig.focusCycleExclude
+            let ids = tracked.values.filter {
+                $0.spaceID == sid && !$0.isMinimized && !$0.isOrderedOut && !$0.isPanel
+                    && !hiddenPIDs.contains($0.pid) && !exclude.contains($0.app.lowercased())
+            }.map(\.id).sorted()
+            guard !ids.isEmpty else { return nil }
+            let step = target == .next ? 1 : -1
+            guard let pos = focusedWindowID.flatMap({ ids.firstIndex(of: $0) }) else {
+                return step > 0 ? ids.first : ids.last
+            }
+            return ids[(pos + step + ids.count) % ids.count]
         case .direction(let dir):
             guard let fid = focusedWindowID, let w = tracked[fid] else { return nil }
             if let view = views[w.spaceID], view.layout == .bsp, view.contains(windowID: fid) {
@@ -859,6 +878,28 @@ public final class WMController {
                 case .south: f.h = max(50, f.h + dy)
                 }
                 guard setFrame(id, f) else { return false }
+            }
+        case .grow(let step):
+            if let view = views[w.spaceID], view.contains(windowID: id) {
+                let edge: Direction
+                switch view.splitInfo(for: id) {
+                case (.vertical, .firstChild): edge = .east
+                case (.vertical, .secondChild): edge = .west
+                case (.horizontal, .firstChild): edge = .south
+                case (.horizontal, .secondChild): edge = .north
+                default: return false // stack, or the only window in the tree
+                }
+                let delta = (edge == .east || edge == .south) ? step : -step
+                let vertical = edge == .east || edge == .west
+                guard view.resize(windowID: id, edge: edge, dx: vertical ? delta : 0, dy: vertical ? 0 : delta,
+                                  container: container(forSpace: w.spaceID), gap: wmConfig.windowGap)
+                else { return false }
+                dirtySpaces.insert(w.spaceID)
+            } else {
+                // Shrinking stops at 200x120 so the window does not vanish.
+                let width = step < 0 ? max(min(w.frame.w, 200), w.frame.w + 2 * step) : w.frame.w + 2 * step
+                let height = step < 0 ? max(min(w.frame.h, 120), w.frame.h + 2 * step) : w.frame.h + 2 * step
+                guard setFrame(id, Frame(x: w.frame.x, y: w.frame.y, w: width, h: height)) else { return false }
             }
         }
         commit()

@@ -34,6 +34,7 @@ window_insertion_point = "focused"
 window_origin_display = "focused"
 window_zoom_persist = false
 mouse_follows_focus = true
+focus_cycle_exclude = ["Wispr Flow"]
 focus_follows_mouse = false
 window_gap = 8
 top_padding = 2

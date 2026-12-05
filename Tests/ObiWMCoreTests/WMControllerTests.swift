@@ -640,6 +640,69 @@ final class WMControllerTests: XCTestCase {
         h.checkInvariants()
     }
 
+    func testFocusNextPrevCyclesSpaceWindowsAndWraps() {
+        let world = FakeWorld()
+        let a = world.addExistingWindow(pid: 1, app: "A", space: 10)
+        let b = world.addExistingWindow(pid: 2, app: "B", space: 10)
+        world.addExistingWindow(pid: 3, app: "Wispr Flow", space: 10)
+        world.addExistingWindow(pid: 4, app: "C", space: 11)
+        world.addExistingWindow(pid: 5, app: "Ghostty", space: 10, subrole: "AXFloatingWindow")
+        let d = world.addExistingWindow(pid: 6, app: "D", space: 10)
+        world.focused = b
+        var c = config(layout: .bsp)
+        c.focusCycleExclude = ["wispr flow"]
+        let h = Harness(world: world, config: c, labels: ["s1", "s2", "s3"])
+        XCTAssertTrue(h.wm.toggleWindow(.id(d), kind: .float))
+
+        // Floating windows count, other spaces, panels and excluded apps do not; id order wraps.
+        XCTAssertTrue(h.wm.focusWindow(.next))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, d)
+        XCTAssertTrue(h.wm.focusWindow(.next))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, a)
+        XCTAssertTrue(h.wm.focusWindow(.prev))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, d)
+        h.checkInvariants()
+    }
+
+    func testGrowAndShrinkFollowTheSplitSide() {
+        let h = Harness(config: config(layout: .bsp))
+        let a = h.world.openWindow(pid: 1, app: "A")
+        h.pump()
+        XCTAssertFalse(h.wm.resizeWindow(.focused, spec: .grow(50)), "the only window has no split")
+        let b = h.world.openWindow(pid: 2, app: "B")
+        h.pump()
+        XCTAssertEqual(h.world.windows[b]?.frame.w, 712)
+
+        // B is the second child: growing moves its left edge.
+        XCTAssertTrue(h.wm.resizeWindow(.focused, spec: .grow(50)))
+        h.pump()
+        XCTAssertEqual(h.world.windows[b]!.frame.w, 762, accuracy: 2)
+        XCTAssertEqual(h.world.windows[a]!.frame.w, 662, accuracy: 2)
+        // A is the first child: shrinking moves its right edge.
+        XCTAssertTrue(h.wm.resizeWindow(.id(a), spec: .grow(-50)))
+        h.pump()
+        XCTAssertEqual(h.world.windows[a]!.frame.w, 612, accuracy: 2)
+
+        // Floating: both sides by twice the step, shrinking stops at 200x120.
+        XCTAssertTrue(h.wm.toggleWindow(.focused, kind: .float))
+        h.pump()
+        let f = h.world.windows[b]!.frame
+        XCTAssertTrue(h.wm.resizeWindow(.focused, spec: .grow(50)))
+        h.pump()
+        XCTAssertEqual(h.world.windows[b]?.frame, Frame(x: f.x, y: f.y, w: f.w + 100, h: f.h + 100))
+        XCTAssertTrue(h.wm.resizeWindow(.focused, spec: .grow(-5000)))
+        h.pump()
+        XCTAssertEqual(h.world.windows[b]?.frame, Frame(x: f.x, y: f.y, w: 200, h: 120))
+
+        XCTAssertTrue(h.wm.toggleWindow(.focused, kind: .float))
+        XCTAssertTrue(h.wm.setSpaceLayout(.focused, layout: .stack))
+        XCTAssertFalse(h.wm.resizeWindow(.focused, spec: .grow(50)), "stack has no split to move")
+        h.checkInvariants()
+    }
+
     func testDisplayFocusAndRecentDisplay() {
         let world = FakeWorld(
             displays: [

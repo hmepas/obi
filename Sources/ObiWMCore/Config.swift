@@ -147,6 +147,8 @@ public struct WMConfig: Equatable, Sendable {
     public var rightPadding: Double
     public var externalBarTop: Double
     public var externalBarBottom: Double
+    /// Lowercased app names `window --focus next|prev` skips.
+    public var focusCycleExclude: Set<String>
     public var socketPath: String
     public var statePath: String
     public var spaces: SpacesConfig
@@ -176,6 +178,7 @@ public struct WMConfig: Equatable, Sendable {
         rightPadding: Double = 4,
         externalBarTop: Double = 0,
         externalBarBottom: Double = 0,
+        focusCycleExclude: Set<String> = [],
         socketPath: String = WMConfig.defaultSocketPath(),
         statePath: String = WMConfig.defaultStatePath,
         spaces: SpacesConfig = SpacesConfig(),
@@ -196,6 +199,7 @@ public struct WMConfig: Equatable, Sendable {
         self.rightPadding = rightPadding
         self.externalBarTop = externalBarTop
         self.externalBarBottom = externalBarBottom
+        self.focusCycleExclude = focusCycleExclude
         self.socketPath = socketPath
         self.statePath = statePath
         self.spaces = spaces
@@ -419,6 +423,7 @@ public struct Config: Equatable, Sendable {
             rightPadding: s.double("right_padding", 4),
             externalBarTop: s.double("external_bar_top", 0),
             externalBarBottom: s.double("external_bar_bottom", 0),
+            focusCycleExclude: Set(s.strings("focus_cycle_exclude", []).map { $0.lowercased() }),
             socketPath: socketPath,
             statePath: statePath,
             spaces: spacesCfg,

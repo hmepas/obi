@@ -367,7 +367,7 @@ public final class CommandDispatcher {
 
             case "--resize":
                 guard idx < args.count, let spec = parseResizeSpec(args[idx]) else {
-                    return .fail("window --resize requires abs:<w>:<h> or <edge>:<dx>:<dy>")
+                    return .fail("window --resize requires abs:<w>:<h>, <edge>:<dx>:<dy>, grow:<step> or shrink:<step>")
                 }
                 idx += 1
                 guard controller.resizeWindow(selector, spec: spec) else {
@@ -606,6 +606,8 @@ public final class CommandDispatcher {
         case "stack.prev": return .stackPrev
         case "stack.first": return .stackFirst
         case "stack.last": return .stackLast
+        case "next": return .next
+        case "prev": return .prev
         default:
             if let id = Int(raw) { return .id(id) }
             return nil
@@ -624,6 +626,13 @@ public final class CommandDispatcher {
 
     private func parseResizeSpec(_ raw: String) -> WindowResizeSpec? {
         let parts = raw.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        if parts.count == 2, let step = Double(parts[1]), step > 0 {
+            switch parts[0] {
+            case "grow": return .grow(step)
+            case "shrink": return .grow(-step)
+            default: return nil
+            }
+        }
         guard parts.count == 3, let a = Double(parts[1]), let b = Double(parts[2]) else { return nil }
         switch parts[0] {
         case "abs": return .abs(w: a, h: b)

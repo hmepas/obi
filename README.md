@@ -144,6 +144,7 @@ window_placement = "second_child"
 window_insertion_point = "focused"  # focused | first | last
 window_origin_display = "focused"   # new windows open on the focused space
 mouse_follows_focus = true
+focus_cycle_exclude = ["Wispr Flow"]  # apps `window --focus next|prev` skips
 window_gap = 8
 top_padding = 2
 bottom_padding = 4
@@ -213,6 +214,12 @@ indices, `recent`, `prev`, `next`, `first`, `last`, `mouse`, directions, `stack.
 `uncle`. As in yabai a bare number is an index; `label:<name>` always means a label, so spaces
 can be labelled `1`..`9` and still be addressed by label (`space --focus label:5`). Rule
 `space=` values are always labels.
+
+Beyond yabai: `window --focus next|prev` cycles every window on the focused space, tiled and
+floating, in id order and wraps around (yabai stops at the ends). `window --resize grow:<step>`
+and `shrink:<step>` resize along the window's own split whichever side it is on; a floating
+window changes `2 * step` in width and height and stops shrinking at 200x120.
+`window uncle --resize shrink:<step>` moves the perpendicular split.
 
 ## Testing
 

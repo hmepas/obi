@@ -131,8 +131,12 @@ helper scripts get; switch back by restoring `/opt/homebrew/bin/yabai`.
 
 ## Configuration
 
-`~/.config/obi/config.toml`; `examples/config.toml` is a complete migrated yabai setup (spaces,
-layouts, 40-odd rules, border). Reload without restarting: `obi reload` or `kill -HUP`.
+`~/.config/obi/config.toml`; reload without restarting via `obi reload` or `kill -HUP`.
+
+For a full opinionated setup covering the space model (numbered session spaces, hidden mnemonic
+spaces, parked single-window apps) together with matching single-file configs for Hammerspoon
+([examples/obi.lua](examples/obi.lua)) and `skhd` / `skhd.zig` ([examples/skhdrc](examples/skhdrc)),
+see [examples/README.md](examples/README.md) and [examples/config.toml](examples/config.toml).
 
 ```toml
 theme = "pills"                     # pills | band | segmented

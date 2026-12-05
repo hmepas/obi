@@ -171,7 +171,7 @@ final class ConfigTests: XCTestCase {
         XCTAssertTrue(cfg.borders.enabled)
         XCTAssertEqual(cfg.borders.activeColor, 0xffe1e3e4)
         XCTAssertEqual(cfg.borders.width, 5.0)
-        XCTAssertGreaterThanOrEqual(cfg.wm.rules.count, 35)
+        XCTAssertGreaterThanOrEqual(cfg.wm.rules.count, 25)
 
         let engine = RuleEngine(configRules: cfg.wm.rules)
         XCTAssertEqual(engine.evaluate(window: Window(id: 1, pid: 1, app: "Finder"), includeOneShot: false).manage, false)
@@ -179,11 +179,30 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(engine.evaluate(window: Window(id: 3, pid: 3, app: "Microsoft Outlook", title: "Calendar"), includeOneShot: false).space, "C")
         XCTAssertEqual(engine.evaluate(window: Window(id: 4, pid: 4, app: "Microsoft Outlook", title: "Inbox"), includeOneShot: false).space, "M")
         XCTAssertEqual(engine.evaluate(window: Window(id: 5, pid: 5, app: "Telegram"), includeOneShot: false).space, "G")
-        XCTAssertEqual(engine.evaluate(window: Window(id: 6, pid: 6, app: "Толк"), includeOneShot: false).space, "V")
-        XCTAssertEqual(engine.evaluate(window: Window(id: 7, pid: 7, app: "Yandex\u{00A0}Music"), includeOneShot: false).space, "9")
-        XCTAssertEqual(engine.evaluate(window: Window(id: 7, pid: 7, app: "Yandex Music"), includeOneShot: false).manage, false)
-        XCTAssertEqual(engine.evaluate(window: Window(id: 8, pid: 8, app: "Bitwarden"), includeOneShot: false).space, "16")
-        XCTAssertEqual(engine.evaluate(window: Window(id: 9, pid: 9, app: "Ghostty"), includeOneShot: true).space, "T")
-        XCTAssertNil(engine.evaluate(window: Window(id: 10, pid: 9, app: "Ghostty"), includeOneShot: true).space)
+        XCTAssertEqual(engine.evaluate(window: Window(id: 6, pid: 6, app: "zoom.us"), includeOneShot: false).space, "V")
+        XCTAssertEqual(engine.evaluate(window: Window(id: 7, pid: 7, app: "Spotify"), includeOneShot: false).space, "9")
+        XCTAssertEqual(engine.evaluate(window: Window(id: 8, pid: 8, app: "Raycast"), includeOneShot: false).space, "9")
+        XCTAssertEqual(engine.evaluate(window: Window(id: 8, pid: 8, app: "Raycast"), includeOneShot: false).manage, false)
+        XCTAssertEqual(engine.evaluate(window: Window(id: 9, pid: 9, app: "Bitwarden"), includeOneShot: false).space, "16")
+        XCTAssertEqual(engine.evaluate(window: Window(id: 10, pid: 10, app: "Obsidian"), includeOneShot: false).space, "16")
+        XCTAssertEqual(engine.evaluate(window: Window(id: 11, pid: 11, app: "Ghostty"), includeOneShot: true).space, "T")
+        XCTAssertNil(engine.evaluate(window: Window(id: 12, pid: 11, app: "Ghostty"), includeOneShot: true).space)
+    }
+
+    func testUnicodeAndWhitespaceAppRegex() throws {
+        let cfg = try Config.parse("""
+        [[wm.rules]]
+        app = '^Толк$'
+        space = "^V"
+
+        [[wm.rules]]
+        app = '^Yandex.Music$'
+        manage = false
+        space = "^9"
+        """)
+        let engine = RuleEngine(configRules: cfg.wm.rules)
+        XCTAssertEqual(engine.evaluate(window: Window(id: 1, pid: 1, app: "Толк"), includeOneShot: false).space, "V")
+        XCTAssertEqual(engine.evaluate(window: Window(id: 2, pid: 2, app: "Yandex\u{00A0}Music"), includeOneShot: false).space, "9")
+        XCTAssertEqual(engine.evaluate(window: Window(id: 2, pid: 2, app: "Yandex Music"), includeOneShot: false).manage, false)
     }
 }

@@ -1,0 +1,166 @@
+# Opinionated skhd / skhd.zig config for obi-wm.
+# Zero external shell scripts, zero jq. Matches examples/config.toml.
+# Works in both asmvik/skhd and jackielii/skhd.zig.
+#
+# Setup:
+#   1. Copy this file to ~/.config/skhd/skhdrc (or ~/.skhdrc)
+#   2. Start/restart skhd (e.g. `skhd --restart-service`)
+#
+# Note on PATH:
+#   Commands invoke `obi` directly (no yabai symlink required). If launchd starts
+#   skhd without /opt/homebrew/bin in PATH, replace `obi` with
+#   `/opt/homebrew/bin/obi` or `~/Applications/obi.app/Contents/MacOS/obi`.
+#
+# Modifiers:
+#   alt                  Spaces, focus, layouts
+#   alt + shift          Move windows between spaces/displays, warp, zoom
+#   hyper                ctrl + alt + shift + cmd (mapped from fn via Karabiner)
+#   cmd + alt + ctrl     super (mapped from CapsLock via Karabiner)
+#
+# Karabiner setup for super/hyper:
+#   https://github.com/hmepas/dotfiles-base/blob/main/stow/macos-common/.config/karabiner/karabiner.json
+
+# =====================================================================
+# Modes (wired to obi's mode_file badge)
+# =====================================================================
+
+:: default : mkdir -p ~/Library/Caches/obi && printf '{"mode":"","color":"main"}' > ~/Library/Caches/obi/mode
+
+# Service mode: no '@' so unbound keys pass straight through to the active app.
+# All default obi bindings are paused until escape or return.
+:: service : mkdir -p ~/Library/Caches/obi && printf '{"mode":"service_mode","color":"red"}' > ~/Library/Caches/obi/mode
+
+# App-launch mode: '@' captures stray keys until you press a launch letter or escape.
+:: app_launch @ : mkdir -p ~/Library/Caches/obi && printf '{"mode":"app_launch","color":"red"}' > ~/Library/Caches/obi/mode
+
+# =====================================================================
+# Spaces
+# Always address spaces by label (`label:5`): a bare number is a Mission
+# Control index, which differs from the label with two displays.
+# =====================================================================
+
+# Session spaces 1..9 (visible in the bar)
+alt - 1 : obi -m space --focus label:1
+alt - 2 : obi -m space --focus label:2
+alt - 3 : obi -m space --focus label:3
+alt - 4 : obi -m space --focus label:4
+alt - 5 : obi -m space --focus label:5
+alt - 6 : obi -m space --focus label:6
+alt - 7 : obi -m space --focus label:7
+alt - 8 : obi -m space --focus label:8
+alt - 9 : obi -m space --focus label:9
+
+# Mnemonic home spaces (hidden from the bar until focused)
+alt - c : obi -m space --focus label:C
+alt - m : obi -m space --focus label:M
+alt - v : obi -m space --focus label:V
+alt - t : obi -m space --focus label:T
+alt - b : obi -m space --focus label:B
+
+# Recent space / recent display
+alt - tab  : obi -m space --focus recent
+alt - 0x32 : obi -m display --focus recent   # ` (backtick)
+
+# Move focused window to session space 1..9
+alt + shift - 1 : obi -m window --space label:1
+alt + shift - 2 : obi -m window --space label:2
+alt + shift - 3 : obi -m window --space label:3
+alt + shift - 4 : obi -m window --space label:4
+alt + shift - 5 : obi -m window --space label:5
+alt + shift - 6 : obi -m window --space label:6
+alt + shift - 7 : obi -m window --space label:7
+alt + shift - 8 : obi -m window --space label:8
+alt + shift - 9 : obi -m window --space label:9
+
+# Move focused window to mnemonic space
+alt + shift - c : obi -m window --space label:C
+alt + shift - m : obi -m window --space label:M
+alt + shift - v : obi -m window --space label:V
+alt + shift - t : obi -m window --space label:T
+alt + shift - g : obi -m window --space label:G
+alt + shift - b : obi -m window --space label:B
+
+# Park focused window back on space 16 (single-window shortcut apps)
+alt + shift - o : obi -m window --space label:16
+
+# =====================================================================
+# Apps (mnemonic app shortcuts; single-window apps live on parked space 16)
+# =====================================================================
+
+alt - o : open -a Obsidian
+alt - w : open -a Bitwarden
+alt - s : open -a Safari
+alt - f : open -a Finder
+
+# Telegram + space G (for pulling a drifted Telegram main window back to G
+# without touching pop-out chats, see the Lua version in examples/obi.lua)
+alt - g : open -a Telegram && obi -m space --focus label:G
+
+# =====================================================================
+# Windows
+# =====================================================================
+
+# Directional focus (north/south fall back to stacked displays, then recent window)
+alt - h : obi -m window --focus west
+alt - l : obi -m window --focus east
+alt - k : obi -m window --focus north || obi -m display --focus north || obi -m window --focus recent
+alt - j : obi -m window --focus south || obi -m display --focus south || obi -m window --focus recent
+
+# Native obi cycle across every window on the focused space (tiled + floating, wrapping)
+alt - n : obi -m window --focus next
+alt - p : obi -m window --focus prev
+
+# Warp into split
+alt + shift - h : obi -m window --warp west
+alt + shift - l : obi -m window --warp east
+alt + shift - k : obi -m window --warp north
+alt + shift - j : obi -m window --warp south
+
+# Swap in bsp, or nudge if floating
+hyper - h : obi -m window --swap west  || obi -m window --move rel:-100:0
+hyper - l : obi -m window --swap east  || obi -m window --move rel:100:0
+hyper - k : obi -m window --swap north || obi -m window --move rel:0:-100
+hyper - j : obi -m window --swap south || obi -m window --move rel:0:100
+
+# Native obi smart resize (along window's split, or both axes when floating)
+hyper - 0x18 : obi -m window --resize grow:50    # =
+hyper - 0x1B : obi -m window --resize shrink:50  # -
+
+# Perpendicular split resize (super = cmd + alt + ctrl, CapsLock via Karabiner)
+cmd + alt + ctrl - 0x18 : obi -m window uncle --resize shrink:50   # =
+cmd + alt + ctrl - 0x1B : obi -m window uncle --resize grow:50     # -
+
+# Displays
+alt + shift - w : obi -m window --display 2 --focus
+alt + shift - s : obi -m window --display 1 --focus
+
+# Layouts (alt-, rotates bsp, or switches into bsp if currently stacked/floating)
+alt - 0x2B  : obi -m space --rotate 90 || obi -m space --layout bsp  # ,
+alt - 0x2C  : obi -m space --layout stack                            # /
+alt - space : obi -m space --layout float
+
+# Float, split, fullscreen, close
+hyper - f            : obi -m window --toggle float
+cmd + alt + ctrl - s : obi -m window --toggle split
+alt + shift - f      : obi -m window --toggle zoom-fullscreen
+hyper - return       : obi -m window --toggle native-fullscreen
+hyper - c            : obi -m window --close
+
+# =====================================================================
+# Mode bindings
+# =====================================================================
+
+# Service mode: hyper-; pauses all obi bindings until escape/return
+hyper - 0x29 ; service       # ;
+service < escape ; default
+service < return ; default
+
+# App-launch mode: alt-a -> single letter -> launches app and exits
+alt - a ; app_launch
+app_launch < w : open -a WhatsApp; skhd -k "escape"
+app_launch < c : open -a Calendar; skhd -k "escape"
+app_launch < o : open -a OBS; skhd -k "escape"
+app_launch < s : osascript -e 'tell application "Safari" to make new document'; skhd -k "escape"
+app_launch < t : osascript -e 'if application "Ghostty" is running then' -e 'tell application "Ghostty" to new window' -e 'else' -e 'tell application "Ghostty" to activate' -e 'end if'; skhd -k "escape"
+app_launch < escape ; default
+app_launch < return ; default

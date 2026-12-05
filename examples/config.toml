@@ -1,13 +1,16 @@
-# Ready-to-use obi configuration migrated from .yabairc + add_windows_arrange_rules.sh.
+# Opinionated obi configuration.
 # Copy to ~/.config/obi/config.toml and run `obi reload`.
+# See examples/README.md for the space model and matching Hammerspoon / skhd configs.
 
 theme = "pills"
 mode_file = "~/Library/Caches/obi/mode"
 
 [spaces]
+# Mnemonic spaces (C, M, V, T, G, B) hold known single-purpose apps and space 16
+# parks single-window shortcut apps, so only session spaces 1..9 stay in the bar.
 exclude = ["16", "C", "M", "V", "T", "G", "B"]
-show_excluded_when_focused = true  # label pill after the layout badge when an excluded space is focused
-apps_exclude = ["Wispr Flow"]
+show_excluded_when_focused = true  # show a label pill next to the layout badge when on an excluded space
+apps_exclude = []                  # e.g. ["Wispr Flow"] — apps hidden from the bar's window list
 
 [icons]
 iTerm2 = "svg:terminal"
@@ -28,14 +31,14 @@ max_length = 12
 
 [wm]
 enabled = true
-default_layout = "stack"
+default_layout = "stack"           # stack by default; switch to bsp on demand with alt-,
 window_placement = "second_child"
 window_insertion_point = "focused"
 window_origin_display = "focused"
 window_zoom_persist = false
 mouse_follows_focus = true
-focus_cycle_exclude = ["Wispr Flow"]
 focus_follows_mouse = false
+focus_cycle_exclude = []           # e.g. ["Wispr Flow"] — apps skipped by `window --focus next|prev`
 window_gap = 8
 top_padding = 2
 bottom_padding = 4
@@ -48,9 +51,17 @@ external_bar_bottom = 0
 rebalance_on_start = true
 rebalance_on_display_change = true
 rebalance_debounce_ms = 3000
+# Opens Mission Control on start or display change to add/remove spaces until the
+# counts below match. Set to false if you prefer managing macOS spaces manually.
 manage_space_count = true
 mc_wait_ms = 250
 apply_rules_on_start = true
+
+# Three tiers of spaces:
+#   1..8             Session spaces (visible in the bar) for custom multi-window layouts
+#   9                Floating space for utility / background apps
+#   C M V T G B      Mnemonic home spaces (Code, Mail, Video, Terminal, Telegram/chat, Browser)
+#   16               Parking space for single-window apps opened by app shortcut (alt-o, alt-w)
 single = [
     "1", "2", "3", "4", "5", "6", "7", "8", "9",
     "C", "M", "V", "T", "G", "B", "16",
@@ -98,6 +109,7 @@ title = '^(General|(Tab|Password|Website|Extension)s|AutoFill|Se(arch|curity)|Pr
 manage = false
 
 [[wm.rules]]
+label = "system_settings"
 app = '^System Settings$'
 manage = false
 
@@ -108,48 +120,13 @@ title = '.*'
 manage = false
 
 [[wm.rules]]
-app = '^BetterTouchTool$'
-manage = false
-
-[[wm.rules]]
-app = '^Screenshots in Yandex\.Disk$'
-manage = false
-
-[[wm.rules]]
-app = '^Folx$'
-manage = false
-
-[[wm.rules]]
-app = '^Brain\.fm$'
-manage = false
-
-[[wm.rules]]
+label = "raycast_float"
 app = '^Raycast$'
 manage = false
 
 [[wm.rules]]
-app = '^Albion Online Client$'
-manage = false
-
-[[wm.rules]]
-app = '^Cisco AnyConnect Secure Mobility Client$'
-manage = false
-
-[[wm.rules]]
-app = '^AmneziaVPN$'
-manage = false
-
-[[wm.rules]]
-app = '^Yandex.Music$'
-manage = false
-
-[[wm.rules]]
-app = '^qemu-system-aarch64$'
-manage = false
-
-[[wm.rules]]
-label = "macfeh"
-app = '^macfeh$'
+label = "bettertouchtool_float"
+app = '^BetterTouchTool$'
 manage = false
 
 [[wm.rules]]
@@ -184,11 +161,11 @@ title = 'About This Mac'
 manage = false
 
 # =====================================================================
-# Space placement rules (from add_windows_arrange_rules.sh)
+# Mnemonic space rules
 # Prefix '^' on space means follow focus to that space on window creation.
 # =====================================================================
 
-# Coding context
+# C — Code (and calendar split out from Outlook by title)
 [[wm.rules]]
 label = "cursor_placement"
 app = '^Cursor$'
@@ -200,7 +177,7 @@ app = '^Microsoft Outlook$'
 title = '^Calendar$'
 space = "^C"
 
-# Messengers
+# G — Messengers (Telegram, WhatsApp, Slack)
 [[wm.rules]]
 label = "telegram_placement"
 app = '^Telegram$'
@@ -212,54 +189,23 @@ app = 'WhatsApp$'
 space = "^G"
 
 [[wm.rules]]
-label = "mattermost_placement"
-app = '^Mattermost$'
+label = "slack_placement"
+app = '^Slack$'
 space = "^G"
 
-# Minor / background apps on space 9 (float)
+# M — Mail (Outlook mail via inverted title match, plus Apple Mail)
 [[wm.rules]]
-label = "yamusic_placement"
-app = '^Yandex.Music$'
-space = "^9"
-
-[[wm.rules]]
-label = "folx_placement"
-app = '^Folx$'
-space = "^9"
-
-[[wm.rules]]
-label = "brainfm_placement"
-app = '^Brain\.fm$'
-space = "^9"
-
-[[wm.rules]]
-label = "raycast_placement"
-app = '^Raycast$'
-space = "^9"
-
-[[wm.rules]]
-label = "obs_placement"
-app = '^OBS Studio$'
-space = "^9"
-
-# Mail context
-[[wm.rules]]
-label = "outlook_remaining_placement"
+label = "outlook_mail_placement"
 app = '^Microsoft Outlook$'
 title_not = '^Calendar$'
 space = "^M"
 
 [[wm.rules]]
-label = "gmail_placement"
-app = '^Gmail$'
+label = "mail_placement"
+app = '^Mail$'
 space = "^M"
 
-# Video conferences
-[[wm.rules]]
-label = "ktalk_placement"
-app = '^Толк$'
-space = "^V"
-
+# V — Video calls
 [[wm.rules]]
 label = "zoom_placement"
 app = '^zoom\.us$'
@@ -270,12 +216,24 @@ label = "googlemeet_placement"
 app = '^Google Meet$'
 space = "^V"
 
+# 9 — Background / utility apps (float layout)
 [[wm.rules]]
-label = "yandextelemost_placement"
-app = '^Yandex Telemost$'
-space = "^V"
+label = "spotify_placement"
+app = '^Spotify$'
+space = "^9"
 
-# Single-window personal shortcut apps
+[[wm.rules]]
+label = "obs_placement"
+app = '^OBS Studio$'
+space = "^9"
+
+[[wm.rules]]
+label = "raycast_placement"
+app = '^Raycast$'
+space = "^9"
+
+# 16 — Parking space for single-window apps summoned by their own shortcut
+# (alt-o for Obsidian, alt-w for Bitwarden). You jump to the app, not to space 16.
 [[wm.rules]]
 label = "bitwarden_placement"
 app = '^Bitwarden$'
@@ -287,7 +245,9 @@ app = '^Obsidian$'
 space = "^16"
 
 # =====================================================================
-# One-shot startup placement rules
+# One-shot startup rules
+# Only the first window goes to its home space; later windows stay on
+# whichever session space you open them from.
 # =====================================================================
 
 [[wm.rules]]

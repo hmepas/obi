@@ -95,6 +95,9 @@ public final class WMController {
     public var titleRuleGrace: Double = 5.0
     /// Quiet time after an external move of a tiled window before it is put back.
     public var settleDelay: Double = 0.4
+    /// Quiet time after the user moves or resizes the focused window before its border returns:
+    /// a border chasing a dragged window lags behind it, so it is hidden for the drag.
+    public var borderDragQuiet: Double = 0.15
 
     // Model
     private(set) var topology = Topology()
@@ -106,6 +109,7 @@ public final class WMController {
     private var dirtySpaces: Set<Int> = []
     /// Spaces whose relayout waits until a user drag has settled.
     private var settleUntil: [Int: Double] = [:]
+    private var borderHiddenUntil: Double = 0
     private var applied: [Int: AppliedFrame] = [:]
     /// Window ids WindowServer reports but the backend cannot describe (not a regular app).
     private var ignoredWindowIDs: [Int: Double] = [:]
@@ -350,9 +354,11 @@ public final class WMController {
         if !nearlyEqual(before, w.frame, tolerance: 0.5) {
             logInfo("ev: frame wid=\(id)(\(w.app)) \(fmt(before))->\(fmt(w.frame))")
         }
+        var appAdjusted = false
         if var a = applied[id], views[w.spaceID]?.contains(windowID: id) == true, !nearlyEqual(a.result, w.frame) {
             if abs(a.result.x - w.frame.x) <= 2 && abs(a.result.y - w.frame.y) <= 2 {
                 logInfo("frame: wid=\(id) app adjusted its size to \(fmt(w.frame)), accepted")
+                appAdjusted = true
                 a.result = w.frame
                 applied[id] = a
             } else {
@@ -361,6 +367,12 @@ public final class WMController {
                 settleUntil[w.spaceID] = clock.nowSeconds() + settleDelay
                 scheduleTimer?(settleDelay + 0.05)
             }
+        }
+        // Our own frame changes land in `tracked` before their echo arrives, so a change here is
+        // the user (or the app) moving the window: hide the border until the frame is quiet.
+        if id == focusedWindowID, !appAdjusted, !nearlyEqual(before, w.frame, tolerance: 0.5) {
+            borderHiddenUntil = clock.nowSeconds() + borderDragQuiet
+            scheduleTimer?(borderDragQuiet + 0.02)
         }
         // Dragging a window onto another display moves it to that display's space.
         if let sid = backend.windowSpaceID(id: id), sid != w.spaceID, topology.space(id: sid) != nil {
@@ -1540,7 +1552,8 @@ public final class WMController {
         guard let presenter = borderPresenter else { return }
         var wid: Int?
         var frame: Frame?
-        if bordersConfig.enabled, !missionControlActive, let fid = focusedWindowID, let w = tracked[fid],
+        if bordersConfig.enabled, !missionControlActive, clock.nowSeconds() >= borderHiddenUntil,
+           let fid = focusedWindowID, let w = tracked[fid],
            topology.isVisible(spaceID: w.spaceID),
            !hiddenPIDs.contains(w.pid), !w.isMinimized, !w.isPanel,
            !(bordersConfig.hideInFullscreen && w.isNativeFullscreen),

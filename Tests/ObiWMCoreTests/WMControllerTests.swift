@@ -787,6 +787,25 @@ final class WMControllerTests: XCTestCase {
         XCTAssertNil(h.border.lastFrame)
     }
 
+    func testBorderHidesWhileTheFocusedWindowIsDragged() {
+        let world = FakeWorld()
+        let g = world.addExistingWindow(pid: 1, app: "Ghostty", space: 10, frame: Frame(x: 10, y: 20, w: 600, h: 400))
+        world.focused = g
+        let h = Harness(world: world, config: config(layout: .float), borders: BordersConfig(enabled: true))
+        XCTAssertEqual(h.border.lastTargetWindowID, g)
+
+        for step in 1...5 {
+            h.world.userSetFrame(g, Frame(x: 10 + Double(step) * 20, y: 20, w: 600, h: 400))
+            h.pump()
+            XCTAssertNil(h.border.lastTargetWindowID, "border shown mid-drag at step \(step)")
+            h.advance(by: 0.05)
+            XCTAssertNil(h.border.lastTargetWindowID, "border back before the drag stopped, step \(step)")
+        }
+        h.advance(by: 0.2)
+        XCTAssertEqual(h.border.lastTargetWindowID, g)
+        XCTAssertEqual(h.border.lastFrame, Frame(x: 110, y: 20, w: 600, h: 400))
+    }
+
     func testRebalancerOnStartWithTwoDisplays() {
         let world = FakeWorld(
             displays: [

@@ -1,5 +1,7 @@
 # obi
 
+https://github.com/user-attachments/assets/75e5ee12-374e-4a29-9d7b-997112b790e9
+
 **A small tiling window manager and status bar for macOS, in one Swift binary, without
 yabai and without the scripting addition.**
 

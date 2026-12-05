@@ -32,6 +32,13 @@ public struct Frame: Codable, Equatable, Sendable {
             h: max(0, h - top - bottom)
         )
     }
+
+    /// Moves the top edge down to `minTop` if it is above it; the bottom edge stays.
+    public func clippingTop(to minTop: Double) -> Frame {
+        guard minTop > y else { return self }
+        let top = min(minTop, maxY)
+        return Frame(x: x, y: top, w: w, h: maxY - top)
+    }
 }
 
 public enum LayoutType: String, Codable, Equatable, Sendable, CaseIterable {

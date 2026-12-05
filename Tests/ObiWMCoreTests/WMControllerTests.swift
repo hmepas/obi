@@ -541,6 +541,16 @@ final class WMControllerTests: XCTestCase {
         XCTAssertEqual(h.wm.displays.first?.frame, Frame(x: 0, y: 0, w: 1710, h: 1112))
     }
 
+    func testClippingTopKeepsBottomEdge() {
+        // Notch display at 1280x832: menu bar 28 pt, obi bar 35 pt.
+        let visible = Frame(x: 0, y: 28, w: 1280, h: 804)
+        XCTAssertEqual(visible.clippingTop(to: 35), Frame(x: 0, y: 35, w: 1280, h: 797))
+        // Menu bar taller than the bar (37.5 pt notch): unchanged.
+        let native = Frame(x: 0, y: 37.5, w: 1710, h: 1074.5)
+        XCTAssertEqual(native.clippingTop(to: 35), native)
+        XCTAssertEqual(visible.clippingTop(to: 2000), Frame(x: 0, y: 832, w: 1280, h: 0))
+    }
+
     func testFractionalUsableFrameSnapsEdgesInward() {
         // Real notch display: NSScreen.visibleFrame is 1074.5 pt tall (menu bar 37.5 pt).
         let world = FakeWorld(displays: [SystemDisplay(id: 1, uuid: "D1", frame: Frame(x: 0, y: 0, w: 1710, h: 1112),

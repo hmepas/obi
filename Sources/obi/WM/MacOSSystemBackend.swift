@@ -17,6 +17,11 @@ final class MacOSSystemBackend: SystemBackend {
     private let systemWide = AXUIElementCreateSystemWide()
     var mcWaitMs: Int = 250
 
+    /// Height of the obi bar strip at the top of the main display (bar height + offset).
+    /// The menu bar can be shorter than the bar (a notch display at a scaled resolution), so the
+    /// usable area of the main display starts below whichever is lower. Main thread only.
+    private(set) var barReserve: CGFloat
+
     private let displayLock = NSLock()
     private var displayCache: [SystemDisplay] = []
 
@@ -27,8 +32,9 @@ final class MacOSSystemBackend: SystemBackend {
     /// Windows the remote-token search could not find; not searched again.
     private var unresolvable: Set<Int> = []
 
-    init(log: Log) {
+    init(log: Log, barReserve: CGFloat = 0) {
         self.log = log
+        self.barReserve = barReserve
         // On the system-wide element this sets the global timeout for every AX call we make.
         AXUIElementSetMessagingTimeout(systemWide, 1.0)
         refreshDisplays()
@@ -44,8 +50,11 @@ final class MacOSSystemBackend: SystemBackend {
         for screen in screens {
             guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { continue }
             let vf = screen.visibleFrame
-            visibleByID[CGDirectDisplayID(num.uint32Value)] =
-                Frame(x: vf.origin.x, y: primaryHeight - (vf.origin.y + vf.size.height), w: vf.size.width, h: vf.size.height)
+            var usable = Frame(x: vf.origin.x, y: primaryHeight - (vf.origin.y + vf.size.height), w: vf.size.width, h: vf.size.height)
+            if screen == screens.first {
+                usable = usable.clippingTop(to: primaryHeight - screen.frame.maxY + Double(barReserve))
+            }
+            visibleByID[CGDirectDisplayID(num.uint32Value)] = usable
         }
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)
         var count: UInt32 = 0
@@ -61,6 +70,15 @@ final class MacOSSystemBackend: SystemBackend {
         displayLock.lock()
         displayCache = out
         displayLock.unlock()
+    }
+
+    /// Main thread only. Returns true when the reserve changed and the displays were re-read.
+    @discardableResult
+    func setBarReserve(_ reserve: CGFloat) -> Bool {
+        guard reserve != barReserve else { return false }
+        barReserve = reserve
+        refreshDisplays()
+        return true
     }
 
     private static func uuid(of did: CGDirectDisplayID) -> String {

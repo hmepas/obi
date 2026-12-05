@@ -75,7 +75,7 @@ final class Runtime {
             log.error("wm: 'Displays have separate Spaces' is disabled; multi-display space management may misbehave")
         }
 
-        let backend = MacOSSystemBackend(log: log) // main thread: reads NSScreen once
+        let backend = MacOSSystemBackend(log: log, barReserve: barReserve) // main thread: reads NSScreen once
         backend.mcWaitMs = config.wm.spaces.mcWaitMs
         let border = FocusBorderController(compositor: SkyLightBorderCompositor())
         let wm = WMController(
@@ -149,6 +149,9 @@ final class Runtime {
             panel.backgroundColor = theme.roles.barBg
             panel.place()
         }
+        if wmTrackingStarted, let backend = macBackend, let wm = wmController, backend.setBarReserve(barReserve) {
+            wmThread.async { wm.displaysChanged(setChanged: false) }
+        }
 
         let store = WMStore(snapshot: wmStore?.snapshot ?? Snapshot()) { [weak self] args in
             guard let self, let dispatcher = self.commandDispatcher else { return }
@@ -163,6 +166,8 @@ final class Runtime {
         widgets.forEach { $0.start(ctx) }
         log.info("widgets built: \(widgets.count), theme \(theme.name)")
     }
+
+    private var barReserve: CGFloat { theme.metrics.barHeight + CGFloat(config.offset) }
 
     func reload() {
         var fresh = Config.load(path: options.configPath, log: log)

@@ -21,7 +21,7 @@ local function findObiBin()
   local candidates = {
     "/opt/homebrew/opt/obi/obi.app/Contents/MacOS/obi", -- Homebrew (Apple Silicon)
     "/opt/homebrew/bin/obi",
-    home .. "/Applications/obi.app/Contents/MacOS/obi", -- built with scripts/deploy.sh
+    home .. "/Applications/obi.app/Contents/MacOS/obi", -- built from source (README)
   }
   for _, path in ipairs(candidates) do
     if hs.fs.attributes(path) then return path end

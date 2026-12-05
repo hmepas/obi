@@ -94,10 +94,13 @@ Roll back: `brew services stop obi && brew uninstall obi`; restore `yabai.real` 
 
 ```sh
 git clone https://github.com/hmepas/obi.git && cd obi
-scripts/deploy.sh                                     # build, ~/Applications/obi.app, launchd agent
+swift build -c release
+scripts/bundle.sh .build/release/obi ~/Applications/obi.app
+~/Applications/obi.app/Contents/MacOS/obi install      # launchd agent com.hmepas.obi
 ```
 
-Do not run it next to the Homebrew service; `obi uninstall` removes the launchd agent again.
+Not next to the Homebrew service: two agents mean two obi instances. `obi uninstall` removes
+the agent again.
 
 `bundle.sh` signs with an identity named "obi Code Signing" if your keychain has one, else
 the first valid code-signing identity, else ad hoc. With a real certificate the designated

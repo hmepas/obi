@@ -455,7 +455,62 @@ final class MacOSSystemBackend: SystemBackend {
         let r1 = AXUIElementSetAttributeValue(el, kAXSizeAttribute as CFString, sizeVal)
         let r2 = AXUIElementSetAttributeValue(el, kAXPositionAttribute as CFString, posVal)
         _ = AXUIElementSetAttributeValue(el, kAXSizeAttribute as CFString, sizeVal)
+
+        // AppKit silently ignores small AX size reductions when the shrunk edge stays within ~24 pt
+        // of a shared display seam (e.g. a full-height window created on an upper display being
+        // trimmed by padding). Stepping clearly past the seam and growing back to `frame` works.
+        if let actual = axSize(el, kAXSizeAttribute) {
+            let seam = nearSharedDisplaySeam(frame: frame)
+            let stuckW = seam.right && actual.width > frame.w + 1 && frame.w > 100
+            let stuckH = seam.bottom && actual.height > frame.h + 1 && frame.h > 100
+            if stuckW || stuckH {
+                var stepSz = CGSize(
+                    width: stuckW ? max(100, frame.w - 64) : frame.w,
+                    height: stuckH ? max(100, frame.h - 64) : frame.h
+                )
+                if let stepVal = AXValueCreate(.cgSize, &stepSz) {
+                    _ = AXUIElementSetAttributeValue(el, kAXSizeAttribute as CFString, stepVal)
+                    _ = AXUIElementSetAttributeValue(el, kAXPositionAttribute as CFString, posVal)
+                    let finalRes = AXUIElementSetAttributeValue(el, kAXSizeAttribute as CFString, sizeVal)
+                    let after = axSize(el, kAXSizeAttribute)
+                    let stayedAtStep = after.map {
+                        (stuckW && $0.width <= stepSz.width + 1) || (stuckH && $0.height <= stepSz.height + 1)
+                    } ?? false
+                    if finalRes != .success || stayedAtStep {
+                        var prevSz = actual
+                        if let prevVal = AXValueCreate(.cgSize, &prevSz) {
+                            _ = AXUIElementSetAttributeValue(el, kAXSizeAttribute as CFString, prevVal)
+                        }
+                        return false
+                    }
+                }
+            }
+        }
         return r1 == .success || r2 == .success
+    }
+
+    private func nearSharedDisplaySeam(frame: Frame) -> (right: Bool, bottom: Bool) {
+        let displays = listDisplays()
+        guard displays.count > 1,
+              let current = displays.first(where: { $0.frame.contains(x: frame.midX, y: frame.midY) }) else {
+            return (false, false)
+        }
+        let seamZone = 32.0
+        var right = false
+        var bottom = false
+        for other in displays where other.id != current.id {
+            let overlapsY = min(current.frame.maxY, other.frame.maxY) > max(current.frame.minY, other.frame.minY)
+            if overlapsY && abs(other.frame.minX - current.frame.maxX) <= 1
+                && abs(current.frame.maxX - frame.maxX) <= seamZone {
+                right = true
+            }
+            let overlapsX = min(current.frame.maxX, other.frame.maxX) > max(current.frame.minX, other.frame.minX)
+            if overlapsX && abs(other.frame.minY - current.frame.maxY) <= 1
+                && abs(current.frame.maxY - frame.maxY) <= seamZone {
+                bottom = true
+            }
+        }
+        return (right, bottom)
     }
 
     func focusWindow(id: Int, pid: Int32) -> Bool {

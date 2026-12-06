@@ -448,7 +448,7 @@ final class WMControllerTests: XCTestCase {
         XCTAssertEqual(world.windows[w2]?.frame.w, 712)
         world.userClose(w2)
         h.pump()
-        XCTAssertEqual(world.windows[w1]?.frame, Frame(x: 4, y: 2, w: 1432, h: 894))
+        XCTAssertEqual(world.windows[w1]?.frame, Frame(x: 4, y: 4, w: 1432, h: 892))
         h.checkInvariants()
     }
 
@@ -568,6 +568,69 @@ final class WMControllerTests: XCTestCase {
         XCTAssertEqual(world.windows[w1]?.frame, Frame(x: 4, y: 40, w: 847, h: 1068))
         XCTAssertEqual(world.windows[w2]?.frame, Frame(x: 859, y: 40, w: 847, h: 530))
         XCTAssertEqual(world.windows[w3]?.frame, Frame(x: 859, y: 578, w: 847, h: 530))
+        h.checkInvariants()
+    }
+
+    func testBarlessDisplayMatchesBottomPaddingAtTopWhileBarDisplayKeepsTopPadding() {
+        let builtIn = SystemDisplay(
+            id: 1, uuid: "D1",
+            frame: Frame(x: 0, y: 0, w: 1710, h: 1112),
+            usableFrame: Frame(x: 0, y: 37.5, w: 1710, h: 1074.5)
+        )
+        let upperExternal = SystemDisplay(
+            id: 2, uuid: "D2",
+            frame: Frame(x: 0, y: -1050, w: 1680, h: 1050),
+            usableFrame: Frame(x: 0, y: -1050, w: 1680, h: 1050)
+        )
+        let world = FakeWorld(displays: [builtIn, upperExternal], spacesPerDisplay: [1, 1])
+        let w1 = world.addExistingWindow(pid: 1, app: "Ghostty", space: 10)
+        let w2 = world.addExistingWindow(pid: 2, app: "Safari", space: 20)
+        let h = Harness(world: world)
+
+        // Built-in display has a notch/obi bar at the top: keeps tuned top_padding = 2.
+        XCTAssertEqual(world.windows[w1]?.frame, Frame(x: 4, y: 40, w: 1702, h: 1068))
+        // Upper display has no bar/menu bar at the top: matches bottom_padding = 4 symmetrically.
+        XCTAssertEqual(world.windows[w2]?.frame, Frame(x: 4, y: -1046, w: 1672, h: 1042))
+
+        // Explicit top_padding larger than bottom_padding is never shrunk on a barless display.
+        var tallerTop = config()
+        tallerTop.topPadding = 10
+        h.wm.reloadConfig(wm: tallerTop, borders: BordersConfig())
+        XCTAssertEqual(h.wm.usableFrame(for: upperExternal), Frame(x: 4, y: -1040, w: 1672, h: 1036))
+
+        // Explicit external_bar_top means the top is not a bare screen edge: keep top_padding = 2.
+        var extBar = config()
+        extBar.externalBarTop = 30
+        h.wm.reloadConfig(wm: extBar, borders: BordersConfig())
+        XCTAssertEqual(h.wm.usableFrame(for: upperExternal), Frame(x: 4, y: -1018, w: 1672, h: 1014))
+        h.checkInvariants()
+    }
+
+    func testSmallOriginDriftAndSpawnOffsetAreRestoredWhileSizeAdjustmentStays() {
+        let upperExternal = SystemDisplay(
+            id: 2, uuid: "D2",
+            frame: Frame(x: 0, y: -1050, w: 1680, h: 1050),
+            usableFrame: Frame(x: 0, y: -1050, w: 1680, h: 1050)
+        )
+        let world = FakeWorld(displays: [upperExternal], spacesPerDisplay: [1])
+        let tile = Frame(x: 4, y: -1046, w: 1672, h: 1042)
+        // Window spawns 2 pt above target (like Yandex Disk at y = -1050 when target was -1048).
+        let w1 = world.addExistingWindow(pid: 1, app: "Safari", space: 10, frame: Frame(x: 4, y: -1048, w: 1672, h: 1042))
+        let h = Harness(world: world)
+        XCTAssertEqual(world.windows[w1]?.frame, tile, "2 pt spawn offset must still be laid out")
+
+        // 1 pt origin drift (like Safari shifting (4,-1046) -> (3,-1047)) must snap back after settleDelay.
+        world.userSetFrame(w1, Frame(x: 3, y: -1047, w: 1672, h: 1042))
+        h.pump()
+        h.advance(by: 0.5)
+        XCTAssertEqual(world.windows[w1]?.frame, tile, "1 pt origin drift must be snapped back")
+
+        // Pure size adjustment keeping exact origin (terminal cell snapping) is still accepted.
+        let snapped = Frame(x: 4, y: -1046, w: 1672, h: 1036)
+        world.userSetFrame(w1, snapped)
+        h.pump()
+        h.advance(by: 0.5)
+        XCTAssertEqual(world.windows[w1]?.frame, snapped, "in-place size snap must not be fought")
         h.checkInvariants()
     }
 

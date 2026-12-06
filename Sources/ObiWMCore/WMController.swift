@@ -356,7 +356,7 @@ public final class WMController {
         }
         var appAdjusted = false
         if var a = applied[id], views[w.spaceID]?.contains(windowID: id) == true, !nearlyEqual(a.result, w.frame) {
-            if abs(a.result.x - w.frame.x) <= 2 && abs(a.result.y - w.frame.y) <= 2 {
+            if abs(a.result.x - w.frame.x) <= 0.5 && abs(a.result.y - w.frame.y) <= 0.5 {
                 logInfo("frame: wid=\(id) app adjusted its size to \(fmt(w.frame)), accepted")
                 appAdjusted = true
                 a.result = w.frame
@@ -530,12 +530,21 @@ public final class WMController {
         guard displayIndex >= 1, displayIndex <= topology.displays.count else {
             return usableFrame(forDisplayFrame: Frame(x: 0, y: 0, w: 1440, h: 900))
         }
-        return usableFrame(forDisplayFrame: topology.displays[displayIndex - 1].usableFrame)
+        return usableFrame(for: topology.displays[displayIndex - 1])
     }
 
-    public func usableFrame(forDisplayFrame base: Frame) -> Frame {
+    public func usableFrame(for display: SystemDisplay) -> Frame {
+        // Displays without a menu bar or obi bar at the top start at the physical screen edge,
+        // just like the bottom edge: match bottomPadding so the outer gap and focus border stay
+        // consistent around all four sides, while keeping topPadding tight under a bar.
+        let bareTopEdge = display.usableFrame.minY <= display.frame.minY && wmConfig.externalBarTop <= 0
+        return usableFrame(forDisplayFrame: display.usableFrame, bareTopEdge: bareTopEdge)
+    }
+
+    public func usableFrame(forDisplayFrame base: Frame, bareTopEdge: Bool = false) -> Frame {
+        let topPad = bareTopEdge ? max(wmConfig.topPadding, wmConfig.bottomPadding) : wmConfig.topPadding
         let f = base.inset(
-            top: wmConfig.topPadding + wmConfig.externalBarTop,
+            top: topPad + wmConfig.externalBarTop,
             bottom: wmConfig.bottomPadding + wmConfig.externalBarBottom,
             left: wmConfig.leftPadding,
             right: wmConfig.rightPadding
@@ -1543,7 +1552,7 @@ public final class WMController {
         return true
     }
 
-    private func nearlyEqual(_ a: Frame, _ b: Frame, tolerance: Double = 2.0) -> Bool {
+    private func nearlyEqual(_ a: Frame, _ b: Frame, tolerance: Double = 0.5) -> Bool {
         abs(a.x - b.x) <= tolerance && abs(a.y - b.y) <= tolerance
             && abs(a.w - b.w) <= tolerance && abs(a.h - b.h) <= tolerance
     }

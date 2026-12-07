@@ -31,16 +31,14 @@ struct TrackedWindow: Equatable {
     var role: String
     var subrole: String
     var frame: Frame
-    /// ManagedSpaceID, never a Mission Control index: indices shift when spaces change.
-    var spaceID: Int
+    /// Where the window lives in WindowServer. ManagedSpaceID, never a Mission Control index.
+    var presence: WindowPresence
     var layer: String
     var isRoot: Bool
     var isSticky: Bool
     var canMove: Bool
     var canResize: Bool
-    var isMinimized: Bool
     var isNativeFullscreen: Bool
-    var isOrderedOut: Bool
     var isAXDescribed: Bool
     var manage: ManageOverride
     /// Clock time the window entered the model; title rules re-run only shortly after it.
@@ -48,7 +46,10 @@ struct TrackedWindow: Equatable {
     /// Only windows created while obi runs get title rules on title changes.
     var createdLive = false
 
-    init(_ sw: SystemWindow, manage: ManageOverride = .auto, now: Double) {
+    /// Active ManagedSpaceID, or `nil` when minimized or ordered out.
+    var spaceID: Int? { presence.spaceID }
+
+    init(_ sw: SystemWindow, presence: WindowPresence, manage: ManageOverride = .auto, now: Double) {
         id = sw.id
         pid = sw.pid
         app = sw.app
@@ -56,25 +57,24 @@ struct TrackedWindow: Equatable {
         role = sw.role
         subrole = sw.subrole
         frame = sw.frame
-        spaceID = sw.spaceID
+        self.presence = presence
         layer = sw.layer
         isRoot = sw.isRoot
         isSticky = sw.isSticky
         canMove = sw.canMove
         canResize = sw.canResize
-        isMinimized = sw.isMinimized
         isNativeFullscreen = sw.isNativeFullscreen
-        isOrderedOut = sw.isOrderedOut
         isAXDescribed = sw.isAXDescribed
         self.manage = manage
         trackedAt = now
     }
 
-    /// Refreshes system attributes, keeping the controller's own decisions (manage, trackedAt).
-    /// A description without AX keeps what AX told us before (role, subrole, flags).
-    mutating func update(from sw: SystemWindow) {
+    /// Refreshes system attributes, keeping the controller's own decisions (presence, manage,
+    /// trackedAt, createdLive) so every presence transition goes through `WMController.setPresence`.
+    /// A description without AX keeps what AX told us before.
+    mutating func updateAttributes(from sw: SystemWindow) {
         let old = self
-        self = TrackedWindow(sw, manage: old.manage, now: old.trackedAt)
+        self = TrackedWindow(sw, presence: old.presence, manage: old.manage, now: old.trackedAt)
         createdLive = old.createdLive
         if !sw.isAXDescribed && old.isAXDescribed {
             role = old.role

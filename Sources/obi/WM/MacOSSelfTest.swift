@@ -38,7 +38,7 @@ enum MacOSSelfTest {
         }
         print("  total spaces detected:       \(spaces.count)")
         print("  total windows detected:      \(windows.count)")
-        let offSpace = windows.filter { w in !spaces.contains { $0.id == w.spaceID && $0.isCurrent } }
+        let offSpace = windows.filter { w in w.presence.spaceID.map { sid in !spaces.contains { $0.id == sid && $0.isCurrent } } ?? false }
         let movable = offSpace.filter(\.canMove)
         print("  windows on hidden spaces:    \(offSpace.count) (with AX handle: \(movable.count))")
         print("  active space:                \(backend.activeSpaceID().map(String.init) ?? "nil")")

@@ -229,21 +229,28 @@ final class MacOSSystemBackend: SystemBackend {
 
     func windowSpaceID(id: Int) -> Int? {
         guard id > 0 else { return nil }
-        return spaceOf(UInt32(id))
+        return assignedSpaceID(UInt32(id))
     }
 
-    /// Ordered out: WindowServer still has the window but it is on no space, and it is not
-    /// minimized (minimized windows are on no space either).
-    func windowIsOrderedOut(id: Int) -> Bool {
-        guard id > 0, sls.copySpacesForWindow(UInt32(id)).isEmpty else { return false }
-        if let el = elements[id], let minimized = axBool(el, kAXMinimizedAttribute) { return !minimized }
-        return true
+    /// Cheap presence probe: WindowServer space list first, then cached AX minimized attribute
+    /// when WindowServer reports no space. Never fabricates a space for off-space windows.
+    func windowPresence(id: Int) -> SystemWindowPresence {
+        guard id > 0 else { return .offSpaceUnknown }
+        if let sid = assignedSpaceID(UInt32(id)) { return .onSpace(sid) }
+        if let el = elements[id], let minimized = axBool(el, kAXMinimizedAttribute) {
+            return minimized ? .minimized : .orderedOut
+        }
+        return .offSpaceUnknown
     }
 
-    /// The window's space; minimized or ordered-out windows report none, so fall back to the
-    /// visible space of the display the window is on, as yabai's window_space() does.
-    private func spaceOf(_ wid: UInt32) -> Int? {
-        if let first = sls.copySpacesForWindow(wid).first, first != 0 { return Int(first) }
+    private func assignedSpaceID(_ wid: UInt32) -> Int? {
+        guard let first = sls.copySpacesForWindow(wid).first, first != 0 else { return nil }
+        return Int(first)
+    }
+
+    /// Fallback space hint for windows already minimized at discovery time (WindowServer reports
+    /// no space for minimized windows).
+    private func displayVisibleSpaceID(_ wid: UInt32) -> Int? {
         guard let b = sls.getWindowBounds(wid) else { return nil }
         let center = (x: Double(b.midX), y: Double(b.midY))
         let display = listDisplays().first { $0.frame.contains(x: center.x, y: center.y) } ?? listDisplays().first
@@ -373,8 +380,23 @@ final class MacOSSystemBackend: SystemBackend {
         }
         let widU32 = UInt32(wid)
         let spaces = sls.copySpacesForWindow(widU32)
-        guard let spaceID = spaceOf(widU32) else { return nil }
-        let isMinimized = axBool(el, kAXMinimizedAttribute) ?? false
+        let assignedSpace = spaces.first.flatMap { $0 != 0 ? Int($0) : nil }
+        let axMinimized = axBool(el, kAXMinimizedAttribute)
+        let presence: SystemWindowPresence
+        let spaceHint: Int?
+        if axMinimized == true || (axMinimized == nil && info?.isMinimizedHint == true) {
+            presence = .minimized
+            spaceHint = assignedSpace ?? displayVisibleSpaceID(widU32)
+        } else if let sid = assignedSpace {
+            presence = .onSpace(sid)
+            spaceHint = nil
+        } else if axMinimized == false {
+            presence = .orderedOut
+            spaceHint = nil
+        } else {
+            presence = .offSpaceUnknown
+            spaceHint = nil
+        }
         let isRoot = (info?.parentID ?? sls.windowParentID(widU32)) == 0 && axIsRootWindow(el, appElement: appElement(pid))
         let frame: Frame
         if let pos = axPoint(el, kAXPositionAttribute), let size = axSize(el, kAXSizeAttribute) {
@@ -392,17 +414,15 @@ final class MacOSSystemBackend: SystemBackend {
             role: role,
             subrole: axString(el, kAXSubroleAttribute) ?? "",
             frame: frame,
-            spaceID: spaceID,
-            isVisible: !app.isHidden && !isMinimized,
-            isMinimized: isMinimized,
+            presence: presence,
+            spaceHint: spaceHint,
             isHidden: app.isHidden,
-            isNativeFullscreen: (axBool(el, "AXFullScreen") ?? false) || fullscreen.contains(spaceID),
+            isNativeFullscreen: (axBool(el, "AXFullScreen") ?? false) || (assignedSpace.map { fullscreen.contains($0) } ?? false),
             layer: Self.layerString(for: info?.level ?? sls.getWindowLevel(widU32) ?? 0),
             isRoot: isRoot,
             isSticky: spaces.count > 1,
             canMove: axIsSettable(el, kAXPositionAttribute),
-            canResize: axIsSettable(el, kAXSizeAttribute),
-            isOrderedOut: spaces.isEmpty && !isMinimized
+            canResize: axIsSettable(el, kAXSizeAttribute)
         )
     }
 
@@ -410,7 +430,19 @@ final class MacOSSystemBackend: SystemBackend {
     private func describeWithoutAX(info: SkyLightBridge.SLSWindowInfo, pid: pid_t, app: NSRunningApplication,
                                    fullscreen: Set<Int>) -> SystemWindow? {
         let spaces = sls.copySpacesForWindow(info.wid)
-        guard let first = spaceOf(info.wid) else { return nil }
+        let assignedSpace = spaces.first.flatMap { $0 != 0 ? Int($0) : nil }
+        let presence: SystemWindowPresence
+        let spaceHint: Int?
+        if info.isMinimizedHint {
+            presence = .minimized
+            spaceHint = assignedSpace ?? displayVisibleSpaceID(info.wid)
+        } else if let sid = assignedSpace {
+            presence = .onSpace(sid)
+            spaceHint = nil
+        } else {
+            presence = .offSpaceUnknown
+            spaceHint = nil
+        }
         let frame = sls.getWindowBounds(info.wid).map { Frame(x: $0.origin.x, y: $0.origin.y, w: $0.size.width, h: $0.size.height) }
             ?? Frame(x: 0, y: 0, w: 0, h: 0)
         return SystemWindow(
@@ -421,17 +453,15 @@ final class MacOSSystemBackend: SystemBackend {
             role: "AXWindow",
             subrole: info.level == 0 ? "AXStandardWindow" : "AXFloatingWindow",
             frame: frame,
-            spaceID: first,
-            isVisible: !app.isHidden && !info.isMinimizedHint,
-            isMinimized: info.isMinimizedHint,
+            presence: presence,
+            spaceHint: spaceHint,
             isHidden: app.isHidden,
-            isNativeFullscreen: fullscreen.contains(first),
+            isNativeFullscreen: assignedSpace.map { fullscreen.contains($0) } ?? false,
             layer: Self.layerString(for: info.level),
             isRoot: info.parentID == 0,
             isSticky: spaces.count > 1,
             canMove: false,
             canResize: false,
-            isOrderedOut: spaces.isEmpty && !info.isMinimizedHint,
             isAXDescribed: false
         )
     }
@@ -541,14 +571,14 @@ final class MacOSSystemBackend: SystemBackend {
         let sid = UInt64(toSpaceID)
         if sls.moveWindowsBridged([wid], spaceID: sid) {
             for _ in 0..<30 {
-                if spaceOf(wid) == toSpaceID { return true }
+                if assignedSpaceID(wid) == toSpaceID { return true }
                 usleep(10_000)
             }
             log.info("wm: bridged move of \(id) to space \(toSpaceID) not confirmed after 300 ms")
         }
         _ = sls.moveWindowsToManagedSpace([wid], spaceID: sid)
-        if spaceOf(wid) == toSpaceID { return true }
-        if sls.moveWindowsViaCompatID([wid], spaceID: sid), spaceOf(wid) == toSpaceID { return true }
+        if assignedSpaceID(wid) == toSpaceID { return true }
+        if sls.moveWindowsViaCompatID([wid], spaceID: sid), assignedSpaceID(wid) == toSpaceID { return true }
         log.error("wm: could not move window \(id) to space \(toSpaceID)")
         return false
     }

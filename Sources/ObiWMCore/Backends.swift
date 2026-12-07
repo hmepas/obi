@@ -37,6 +37,62 @@ public struct SystemSpace: Equatable, Sendable {
     }
 }
 
+/// Where a window lives in WindowServer: actively on a space, minimized, or hidden (`orderOut`).
+public enum WindowPresence: Equatable, Sendable {
+    case onSpace(Int)
+    case minimized(lastSpaceID: Int?)
+    case orderedOut(lastSpaceID: Int?)
+
+    /// The space the window actively occupies, or `nil` when minimized or ordered out.
+    public var spaceID: Int? {
+        if case .onSpace(let sid) = self { return sid }
+        return nil
+    }
+
+    /// Active space when on a space, otherwise the last known space (for snapshots and logs).
+    public var lastOrCurrentSpaceID: Int? {
+        switch self {
+        case .onSpace(let sid): return sid
+        case .minimized(let last), .orderedOut(let last): return last
+        }
+    }
+
+    public var isMinimized: Bool {
+        if case .minimized = self { return true }
+        return false
+    }
+
+    public var isOrderedOut: Bool {
+        if case .orderedOut = self { return true }
+        return false
+    }
+}
+
+/// Cheap single-window probe against WindowServer plus cached AX.
+public enum SystemWindowPresence: Equatable, Sendable {
+    case onSpace(Int)
+    case minimized
+    case orderedOut
+    /// WindowServer reports no space, and AX could not confirm minimized vs ordered-out
+    /// (missing handle or unresponsive app).
+    case offSpaceUnknown
+
+    public var spaceID: Int? {
+        if case .onSpace(let sid) = self { return sid }
+        return nil
+    }
+
+    public var isMinimized: Bool {
+        if case .minimized = self { return true }
+        return false
+    }
+
+    public var isOrderedOut: Bool {
+        if case .orderedOut = self { return true }
+        return false
+    }
+}
+
 public struct SystemWindow: Equatable, Sendable {
     public var id: Int
     public var pid: Int32
@@ -45,9 +101,9 @@ public struct SystemWindow: Equatable, Sendable {
     public var role: String
     public var subrole: String
     public var frame: Frame
-    public var spaceID: Int
-    public var isVisible: Bool
-    public var isMinimized: Bool
+    public var presence: SystemWindowPresence
+    /// Best-effort space hint for a window discovered already off-space (e.g. minimized at startup).
+    public var spaceHint: Int?
     public var isHidden: Bool
     public var isNativeFullscreen: Bool
     public var layer: String
@@ -55,8 +111,6 @@ public struct SystemWindow: Equatable, Sendable {
     public var isSticky: Bool
     public var canMove: Bool
     public var canResize: Bool
-    /// Hidden by the app without being destroyed (closed but kept, `orderOut`).
-    public var isOrderedOut: Bool
     /// False when AX could not describe the window (no handle, app not answering): role,
     /// subrole and the move/resize flags are then guesses and must not replace known values.
     public var isAXDescribed: Bool
@@ -69,9 +123,8 @@ public struct SystemWindow: Equatable, Sendable {
         role: String = "AXWindow",
         subrole: String = "AXStandardWindow",
         frame: Frame = Frame(x: 0, y: 0, w: 800, h: 600),
-        spaceID: Int = 1,
-        isVisible: Bool = true,
-        isMinimized: Bool = false,
+        presence: SystemWindowPresence = .onSpace(1),
+        spaceHint: Int? = nil,
         isHidden: Bool = false,
         isNativeFullscreen: Bool = false,
         layer: String = "normal",
@@ -79,7 +132,6 @@ public struct SystemWindow: Equatable, Sendable {
         isSticky: Bool = false,
         canMove: Bool = true,
         canResize: Bool = true,
-        isOrderedOut: Bool = false,
         isAXDescribed: Bool = true
     ) {
         self.id = id
@@ -89,9 +141,8 @@ public struct SystemWindow: Equatable, Sendable {
         self.role = role
         self.subrole = subrole
         self.frame = frame
-        self.spaceID = spaceID
-        self.isVisible = isVisible
-        self.isMinimized = isMinimized
+        self.presence = presence
+        self.spaceHint = spaceHint
         self.isHidden = isHidden
         self.isNativeFullscreen = isNativeFullscreen
         self.layer = layer
@@ -99,7 +150,6 @@ public struct SystemWindow: Equatable, Sendable {
         self.isSticky = isSticky
         self.canMove = canMove
         self.canResize = canResize
-        self.isOrderedOut = isOrderedOut
         self.isAXDescribed = isAXDescribed
     }
 }
@@ -146,10 +196,11 @@ public protocol SystemBackend: MissionControlBackend {
     func windowInfo(id: Int) -> SystemWindow?
     /// Window ids on one space, front to back, straight from WindowServer.
     func windowIDs(onSpace spaceID: Int) -> [Int]
-    /// The space a window currently lives on (cheap WindowServer query).
+    /// The space WindowServer assigns to this window, or `nil` if minimized or ordered out
+    /// (cheap WindowServer query, never falls back to a display's visible space).
     func windowSpaceID(id: Int) -> Int?
-    /// Whether the app hid the window without destroying it (cheap WindowServer query).
-    func windowIsOrderedOut(id: Int) -> Bool
+    /// Cheap WindowServer + cached AX presence probe for one window.
+    func windowPresence(id: Int) -> SystemWindowPresence
     func focusedWindowID() -> Int?
     /// Just the title of one window (one AX read).
     func windowTitle(id: Int) -> String?

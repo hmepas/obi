@@ -17,7 +17,6 @@ final class MacOSEventMonitor {
     private var observedWindows: [Int: (pid: pid_t, element: AXUIElement)] = [:]
     private var slsSubscribed: Set<UInt32> = []
     private var skipLogged: Set<Int> = []
-    private var snapshotUnsub: (() -> Void)?
     private var workspaceTokens: [NSObjectProtocol] = []
     private var missionControlSpaceID: UInt64 = 0
     private var started = false
@@ -52,7 +51,12 @@ final class MacOSEventMonitor {
         for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
             attachObserver(pid: app.processIdentifier, attempt: 0, onReady: nil)
         }
-        snapshotUnsub = controller.subscribe { [weak self] snap in self?.syncWindowSubscriptions(snap.windows) }
+        // Subscribe by tracked windows, not by bar snapshot: hidden windows are absent from the
+        // snapshot, so relying on snapshot diffs would drop them on hide and miss cleanup when a
+        // hidden window is destroyed.
+        controller.onTrackedWindowsChanged = { [weak self] windows in
+            self?.syncWindowSubscriptions(windows)
+        }
 
         let nc = NSWorkspace.shared.notificationCenter
         func on(_ name: NSNotification.Name, _ block: @escaping (NSRunningApplication?) -> Void) {
@@ -143,6 +147,7 @@ final class MacOSEventMonitor {
         }
         CFRunLoopAddSource(wmThread.cfRunLoop, AXObserverGetRunLoopSource(obs), .defaultMode)
         observers[pid] = obs
+        syncWindowSubscriptions(controller.trackedWindows)
         onReady?()
     }
 
@@ -152,30 +157,37 @@ final class MacOSEventMonitor {
         CFRunLoopRemoveSource(wmThread.cfRunLoop, AXObserverGetRunLoopSource(obs), .defaultMode)
     }
 
-    /// Keeps per-window destroy notifications (AX and SkyLight 804) in step with the model.
-    private func syncWindowSubscriptions(_ windows: [Window]) {
+    /// Keeps per-window notifications (AX destroyed and SkyLight 804/815/816) in step with the model.
+    private func syncWindowSubscriptions(_ windows: [TrackedWindowRef]) {
         let ids = Set(windows.map(\.id))
         let sls = Set(ids.filter { $0 > 0 }.map { UInt32($0) })
         if sls != slsSubscribed {
             slsSubscribed = sls
             SkyLightBridge.shared.requestNotificationsForWindows(Array(sls))
         }
+        skipLogged.formIntersection(ids)
         for wid in Array(observedWindows.keys) where !ids.contains(wid) {
             if let entry = observedWindows.removeValue(forKey: wid), let obs = observers[entry.pid] {
                 _ = AXObserverRemoveNotification(obs, entry.element, kAXUIElementDestroyedNotification as CFString)
             }
         }
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
-        for w in windows where observedWindows[w.id] == nil {
+        for w in windows {
             guard let obs = observers[w.pid], let el = backend.cachedElement(for: w.id) else {
-                if skipLogged.insert(w.id).inserted {
+                if observedWindows[w.id] == nil, skipLogged.insert(w.id).inserted {
                     log.info("wm: no destroy subscription wid=\(w.id) app=\"\(w.app)\" observer=\(observers[w.pid] != nil) element=\(backend.cachedElement(for: w.id) != nil)")
                 }
                 continue
             }
+            let existing = observedWindows[w.id]
+            if let existing, CFEqual(existing.element, el) { continue }
             let err = AXObserverAddNotification(obs, el, kAXUIElementDestroyedNotification as CFString, selfPtr)
             if err == .success || err == .notificationAlreadyRegistered {
+                if let existing, let oldObs = observers[existing.pid] {
+                    _ = AXObserverRemoveNotification(oldObs, existing.element, kAXUIElementDestroyedNotification as CFString)
+                }
                 observedWindows[w.id] = (w.pid, el)
+                skipLogged.remove(w.id)
             } else {
                 log.info("wm: destroy subscription failed wid=\(w.id) app=\"\(w.app)\" err=\(err.rawValue)")
             }
@@ -227,6 +239,11 @@ final class MacOSEventMonitor {
             controller.windowMinimized(id: wid, minimized: false)
         default:
             break
+        }
+        if carriesWindow {
+            let needsSync = observedWindows[wid].map { !CFEqual($0.element, element) }
+                ?? controller.trackedWindows.contains { $0.id == wid }
+            if needsSync { syncWindowSubscriptions(controller.trackedWindows) }
         }
     }
 

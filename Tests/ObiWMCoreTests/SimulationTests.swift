@@ -36,7 +36,7 @@ final class SimulationTests: XCTestCase {
 
         func visibleWindows() -> [Int] {
             world.windows.values.filter { w in
-                world.isVisible(w.spaceID) && !w.isMinimized && !world.hiddenApps.contains(w.pid)
+                w.presence.spaceID.map(world.isVisible) == true && !world.hiddenApps.contains(w.pid)
             }.map(\.id).sorted()
         }
         func any<T>(_ list: [T]) -> T? { list.isEmpty ? nil : list[Int(rng.next() % UInt64(list.count))] }
@@ -63,7 +63,7 @@ final class SimulationTests: XCTestCase {
             case 50..<54:
                 action = "space --focus recent -> \(h.wm.focusSpace(.recent))"
             case 54..<60:
-                if let id = any(world.windows.values.filter { !$0.isMinimized && !world.hiddenApps.contains($0.pid) }.map(\.id).sorted()) {
+                if let id = any(world.windows.values.filter { $0.presence.spaceID != nil && !world.hiddenApps.contains($0.pid) }.map(\.id).sorted()) {
                     action = "window --focus \(id) -> \(h.wm.focusWindow(.id(id)))"
                 }
             case 60..<66:
@@ -78,8 +78,9 @@ final class SimulationTests: XCTestCase {
                     action = "space --layout \(l) -> \(h.wm.setSpaceLayout(.focused, layout: l))"
                 }
             case 73..<77:
-                if let id = any(world.windows.keys.sorted()) {
-                    let m = !(world.windows[id]?.isMinimized ?? false)
+                let eligible = world.windows.values.filter { !$0.presence.isOrderedOut }.map(\.id).sorted()
+                if let id = any(eligible) {
+                    let m = !(world.windows[id]?.presence.isMinimized ?? false)
                     world.userMinimize(id, m)
                     action = "minimize \(id) \(m)"
                 }
@@ -111,12 +112,17 @@ final class SimulationTests: XCTestCase {
                     action = "drag \(id) x\(moves)"
                 }
             case 88..<89:
-                if let id = any(world.windows.keys.sorted()) {
-                    if rng.next() % 2 == 0 {
+                if rng.next() % 2 == 0 {
+                    if let id = any(world.windows.keys.sorted()) {
                         world.backgroundKeyWindowChange(id)
                         action = "background key window \(id)"
-                    } else {
-                        let out = !(world.windows[id]?.isOrderedOut ?? false)
+                    }
+                } else {
+                    let eligible = world.windows.values.filter {
+                        !$0.presence.isMinimized && !world.hiddenApps.contains($0.pid)
+                    }.map(\.id).sorted()
+                    if let id = any(eligible) {
+                        let out = !(world.windows[id]?.presence.isOrderedOut ?? false)
                         world.setOrderedOut(id, out)
                         action = "app \(out ? "hides" : "shows") window \(id)"
                     }

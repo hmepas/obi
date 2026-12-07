@@ -473,6 +473,540 @@ final class WMControllerTests: XCTestCase {
         h.checkInvariants()
     }
 
+    /// Calendar closed with the red button keeps its window (ordered out); a Dock click shows the
+    /// same window on the current space. Regression: obi missed the SLS 815, kept the window as
+    /// ordered out, and it was neither tiled nor reachable by queries and window cycling.
+    func testHiddenWindowShownOnAnotherSpaceComesBack() {
+        let modes: [FakeWorld.ShowHiddenMode] = [.orderedAndAX, .axFocusThenCreate, .axCreateThenFocus]
+        for mode in modes {
+            let h = Harness(config: config(layout: .bsp), labels: ["sC", "sG"])
+            let a = h.world.openWindow(pid: 1, app: "Safari")
+            h.pump()
+            let cal = h.world.openWindow(pid: 2, app: "Calendar")
+            h.pump()
+            h.world.hidesOnClose.insert(cal)
+            XCTAssertTrue(h.wm.closeWindow(.id(cal)))
+            h.pump()
+            XCTAssertNil(h.wm.window(id: cal), "hidden: not shown to queries")
+
+            h.world.userSwitchSpace(to: h.spaceID("sG"))
+            h.pump()
+            let g = h.world.openWindow(pid: 3, app: "Telegram")
+            h.pump()
+            h.world.appShowsHiddenWindow(cal, frame: Frame(x: 273, y: 53, w: 915, h: 1068), mode: mode)
+            h.pump()
+
+            let shown = h.wm.window(id: cal)
+            XCTAssertNotNil(shown, "mode=\(mode): back in queries")
+            XCTAssertEqual(shown?.space, 2, "mode=\(mode): on the space it was shown on")
+            XCTAssertEqual(shown?.isVisible, true)
+            XCTAssertEqual(h.wm.focusedWindowID, cal)
+            XCTAssertEqual(h.world.windows[g]?.frame.w, 712, "mode=\(mode): tiled next to G's window")
+            XCTAssertEqual(h.world.windows[a]?.frame.w, 1432, "C's survivor keeps the space")
+            h.checkInvariants()
+        }
+    }
+
+    func testHiddenWindowShownSilentlyRecoversOnSpaceValidation() {
+        let h = Harness(config: config(layout: .bsp), labels: ["sC", "sG"])
+        let a = h.world.openWindow(pid: 1, app: "Safari")
+        h.pump()
+        let cal = h.world.openWindow(pid: 2, app: "Calendar")
+        h.pump()
+        h.world.hidesOnClose.insert(cal)
+        XCTAssertTrue(h.wm.closeWindow(.id(cal)))
+        h.pump()
+
+        // Shown on sG without SLS 815 or AX created/focused; visiting sG validates visible spaces.
+        h.world.appShowsHiddenWindow(cal, space: h.spaceID("sG"), frame: Frame(x: 200, y: 80, w: 900, h: 700), mode: .silent)
+        h.world.userSwitchSpace(to: h.spaceID("sG"))
+        h.pump()
+
+        let shown = h.wm.window(id: cal)
+        XCTAssertNotNil(shown, "recovered by validateVisibleSpaces")
+        XCTAssertEqual(shown?.space, 2)
+        XCTAssertEqual(h.world.windows[cal]?.frame, Frame(x: 4, y: 4, w: 1432, h: 892))
+        XCTAssertEqual(h.world.windows[a]?.frame.w, 1432)
+        h.checkInvariants()
+    }
+
+    func testHiddenWindowReturningWhileWindowInfoFailsStillUpdatesSpace() {
+        let h = Harness(config: config(layout: .bsp), labels: ["sC", "sG"])
+        _ = h.world.openWindow(pid: 1, app: "Safari")
+        h.pump()
+        let cal = h.world.openWindow(pid: 2, app: "Calendar")
+        h.pump()
+        h.world.hidesOnClose.insert(cal)
+        XCTAssertTrue(h.wm.closeWindow(.id(cal)))
+        h.pump()
+
+        h.world.userSwitchSpace(to: h.spaceID("sG"))
+        h.pump()
+        let g = h.world.openWindow(pid: 3, app: "Telegram")
+        h.pump()
+
+        // Simulate stale AXUIElement / busy app when 815 arrives: windowInfo returns nil, but
+        // SkyLight space and bounds queries still answer.
+        h.world.windowInfoUnavailable.insert(cal)
+        h.world.appShowsHiddenWindow(cal, frame: Frame(x: 273, y: 53, w: 915, h: 1068), mode: .orderedAndAX)
+        h.pump()
+        h.world.windowInfoUnavailable.remove(cal)
+
+        let shown = h.wm.window(id: cal)
+        XCTAssertNotNil(shown)
+        XCTAssertEqual(shown?.space, 2, "must not stay stuck on old space sC")
+        XCTAssertEqual(h.world.windows[g]?.frame.w, 712)
+        h.checkInvariants()
+    }
+
+    func testTrackedWindowsCallbackTracksHiddenLifecycleAndCleanup() {
+        let h = Harness(config: config(layout: .bsp))
+        var trackedEvents: [Set<Int>] = []
+        var snapshotEvents = 0
+        h.wm.onTrackedWindowsChanged = { trackedEvents.append(Set($0.map(\.id))) }
+        _ = h.wm.subscribe { _ in snapshotEvents += 1 }
+
+        let a = h.world.openWindow(pid: 1, app: "Safari")
+        h.pump()
+        let cal = h.world.openWindow(pid: 2, app: "Calendar")
+        h.pump()
+        XCTAssertEqual(trackedEvents.last, Set([a, cal]))
+
+        h.world.hidesOnClose.insert(cal)
+        XCTAssertTrue(h.wm.closeWindow(.id(cal)))
+        h.pump()
+        // Hidden window leaves the public snapshot, but stays in trackedWindows for SLS 815/804.
+        XCTAssertNil(h.wm.window(id: cal))
+        XCTAssertEqual(Set(h.wm.trackedWindows.map(\.id)), Set([a, cal]))
+
+        // Destroying the hidden window does not change the public snapshot, yet must still notify
+        // onTrackedWindowsChanged so platform subscriptions are cleaned up immediately.
+        let snapsBeforeDestroy = snapshotEvents
+        let trackedCountBeforeDestroy = trackedEvents.count
+        h.world.userClose(cal)
+        h.pump()
+        XCTAssertEqual(snapshotEvents, snapsBeforeDestroy, "bar snapshot unchanged")
+        XCTAssertEqual(trackedEvents.count, trackedCountBeforeDestroy + 1, "tracked callback fires")
+        XCTAssertEqual(trackedEvents.last, Set([a]))
+        h.checkInvariants()
+    }
+
+    func testFocusRecentAndDisplaySkipOrderedOutWindow() {
+        let d1 = SystemDisplay(id: 1, uuid: "D1", frame: Frame(x: 0, y: 0, w: 1440, h: 900))
+        let d2 = SystemDisplay(id: 2, uuid: "D2", frame: Frame(x: 1440, y: 0, w: 1440, h: 900))
+        let world = FakeWorld(displays: [d1, d2], spacesPerDisplay: [1, 1])
+        let h = Harness(world: world, config: config(layout: .bsp))
+        let a = h.world.openWindow(pid: 1, app: "Safari")
+        h.pump()
+        let cal = h.world.openWindow(pid: 2, app: "Calendar")
+        h.pump()
+        // Move Calendar to display 2 so it becomes lastFocusedBySpace there, then hide it.
+        XCTAssertTrue(h.wm.moveWindowToDisplay(.id(cal), target: .index(2), followFocus: true))
+        h.pump()
+        let d2Other = h.world.openWindow(pid: 3, app: "Notes", space: world.spaces[1].id)
+        h.pump()
+        h.world.userFocus(cal)
+        h.pump()
+        h.world.hidesOnClose.insert(cal)
+        XCTAssertTrue(h.wm.closeWindow(.id(cal)))
+        h.pump()
+        XCTAssertEqual(h.wm.recentWindowID, cal)
+        XCTAssertFalse(h.wm.focusWindow(.recent), "focus recent must skip hidden window")
+
+        // Switch focus back to display 1 (Safari), so recentWindowID moves away from cal.
+        XCTAssertTrue(h.wm.focusWindow(.id(a)))
+        h.pump()
+        XCTAssertFalse(h.wm.focusWindow(.id(cal)), "cannot focus hidden window by id")
+
+        // Focusing display 2 must pick Notes, not the hidden Calendar window.
+        XCTAssertTrue(h.wm.focusDisplay(.index(2)))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, d2Other)
+
+        // If Calendar actually became visible again without obi noticing, explicit focus by id
+        // rechecks ordered state instead of trusting a stale cache.
+        h.world.appShowsHiddenWindow(cal, space: world.spaces[1].id, mode: .silent)
+        XCTAssertTrue(h.wm.focusWindow(.id(cal)))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, cal)
+
+        // Focusing display 2 also skips an app hidden via Cmd+H.
+        XCTAssertTrue(h.wm.focusWindow(.id(a)))
+        h.pump()
+        h.world.hideApp(pid: 2, true)
+        h.pump()
+        XCTAssertTrue(h.wm.focusDisplay(.index(2)))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, d2Other)
+        h.checkInvariants()
+    }
+
+    /// Regression from live check: closing a hidden-on-close window while it is on an inactive
+    /// space does not always deliver SLS 816, so `isOrderedOut` stays false. When the app later
+    /// shows that window on another space, 815 / AX events must still move it to the new space.
+    func testHiddenWindowWithMissedOrderOutOnInactiveSpaceReopensOnAnotherSpace() {
+        let modes: [FakeWorld.ShowHiddenMode] = [.orderedAndAX, .axFocusThenCreate, .axCreateThenFocus]
+        for mode in modes {
+            let h = Harness(config: config(layout: .bsp), labels: ["sC", "sG"])
+            let a = h.world.openWindow(pid: 1, app: "Safari")
+            h.pump()
+            let cal = h.world.openWindow(pid: 2, app: "Calendar")
+            h.pump()
+
+            // Leave sC, then hide Calendar without delivering SLS 816.
+            h.world.userSwitchSpace(to: h.spaceID("sG"))
+            h.pump()
+            let g = h.world.openWindow(pid: 3, app: "Telegram")
+            h.pump()
+            h.world.windows[cal]?.presence = .orderedOut
+            h.world.windows[cal]?.spaceHint = h.spaceID("sC")
+
+            // Reopen Calendar on sG: model still thinks cal is not ordered out and lives on sC.
+            h.world.appShowsHiddenWindow(cal, frame: Frame(x: 273, y: 53, w: 915, h: 1068), mode: mode)
+            h.pump()
+
+            let shown = h.wm.window(id: cal)
+            XCTAssertNotNil(shown, "mode=\(mode)")
+            XCTAssertEqual(shown?.space, 2, "mode=\(mode): moved from stale sC to sG")
+            XCTAssertEqual(h.world.windows[g]?.frame.w, 712, "mode=\(mode): tiled next to Telegram")
+            h.checkInvariants()
+
+            // Returning to sC flushes the dirty space so Safari expands to full width.
+            h.world.userSwitchSpace(to: h.spaceID("sC"))
+            h.pump()
+            XCTAssertEqual(h.world.windows[a]?.frame.w, 1432, "mode=\(mode): sC survivor expands on return")
+            h.checkInvariants()
+        }
+    }
+
+    /// Regression from live check: AX window_created can fire while WindowServer still reports no
+    /// space (`isOrderedOut == true`), and SLS 815 can fire before `onTrackedWindowsChanged`
+    /// subscribes the new window. The post-subscribe check in `commit()` must recover it.
+    func testNewWindowOrderedInBeforeSLSSubscriptionRecoversImmediately() {
+        let h = Harness(config: config(layout: .bsp), labels: ["sC", "sG"])
+        let g = h.world.openWindow(pid: 3, app: "Telegram")
+        h.pump()
+
+        // Create a window whose initial `describe()` reports isOrderedOut == true, and flip it to
+        // ordered-in right as the platform subscribes (modeling 815 lost before subscribe).
+        var calID: Int?
+        h.wm.onTrackedWindowsChanged = { refs in
+            if let id = calID, refs.contains(where: { $0.id == id }) {
+                h.world.windows[id]?.presence = .onSpace(h.spaceID("sC"))
+            }
+        }
+        let cal = h.world.openWindow(pid: 2, app: "Calendar")
+        calID = cal
+        h.world.windows[cal]?.presence = .orderedOut
+        h.world.windows[cal]?.spaceHint = nil
+        h.pump()
+
+        let shown = h.wm.window(id: cal)
+        XCTAssertNotNil(shown, "post-subscribe check must recover the window without waiting for another event")
+        XCTAssertEqual(shown?.space, 1)
+        XCTAssertEqual(h.world.windows[g]?.frame.w, 712)
+        h.checkInvariants()
+    }
+
+    /// A minimized window whose AX element is missing reports `offSpaceUnknown` on a WindowServer
+    /// presence probe. A stray SLS 816 or non-AX resync must keep it `.minimized`, not downgrade it
+    /// to `.orderedOut`.
+    func testMinimizedWindowWithoutAXIsNotDowngradedToOrderedOut() {
+        let h = Harness(config: config(layout: .bsp), labels: ["sC", "sG"])
+        let a = h.world.openWindow(pid: 1, app: "Safari")
+        let b = h.world.openWindow(pid: 2, app: "Calendar")
+        h.pump()
+        h.world.userMinimize(b, true)
+        h.pump()
+        XCTAssertEqual(h.wm.trackedPresence(id: b), .minimized(lastSpaceID: h.spaceID("sC")))
+
+        // AX disappears for Calendar; WindowServer probe now returns `.offSpaceUnknown`.
+        h.world.axUnavailable.insert(2)
+        h.wm.windowOrdered(id: b)
+        XCTAssertEqual(h.wm.trackedPresence(id: b), .minimized(lastSpaceID: h.spaceID("sC")))
+        XCTAssertTrue(h.logs.contains { $0.contains("presence: wid=\(b)") && $0.contains("kept minimized") && $0.contains("on offSpaceUnknown [sls]") })
+        XCTAssertNotNil(h.wm.window(id: b), "minimized window stays in snapshot")
+        XCTAssertEqual(h.wm.window(id: b)?.isMinimized, true)
+        XCTAssertEqual(h.wm.focusedWindowID, a)
+
+        // Deminimizing brings it back onto the space and into the layout tree.
+        h.world.axUnavailable.remove(2)
+        h.world.userMinimize(b, false)
+        h.pump()
+        XCTAssertEqual(h.wm.trackedPresence(id: b), .onSpace(h.spaceID("sC")))
+        XCTAssertEqual(h.world.windows[a]?.frame.w, 712)
+        h.checkInvariants()
+    }
+
+    /// When SLS 816 was missed while a window sat on an inactive space, returning to that space
+    /// lets `validateVisibleSpaces` catch that WindowServer no longer lists it and transition it
+    /// to `.orderedOut`.
+    func testMissedOrderOutOnInactiveSpaceIsCaughtOnSpaceReturn() {
+        let h = Harness(config: config(layout: .bsp), labels: ["sC", "sG"])
+        let a = h.world.openWindow(pid: 1, app: "Safari")
+        let cal = h.world.openWindow(pid: 2, app: "Calendar")
+        h.pump()
+        XCTAssertEqual(h.world.windows[a]?.frame.w, 712)
+
+        h.world.userSwitchSpace(to: h.spaceID("sG"))
+        h.pump()
+        // Hide Calendar silently (no SLS 816 delivered).
+        h.world.windows[cal]?.presence = .orderedOut
+        h.world.windows[cal]?.spaceHint = nil
+
+        // Return to sC: validateVisibleSpaces must detect the missing window and expand Safari.
+        h.world.userSwitchSpace(to: h.spaceID("sC"))
+        h.pump()
+        XCTAssertEqual(h.wm.trackedPresence(id: cal), .orderedOut(lastSpaceID: h.spaceID("sC")))
+        XCTAssertNil(h.wm.window(id: cal))
+        XCTAssertEqual(h.world.windows[a]?.frame.w, 1432)
+        XCTAssertTrue(h.logs.contains { $0.contains("presence: wid=\(cal)") && $0.contains("[validate]") })
+        h.checkInvariants()
+    }
+
+    /// Presence transitions are logged with their source so logs distinguish SLS 815/816 from AX
+    /// and validation fallbacks.
+    func testPresenceTransitionsLogWithSource() {
+        let h = Harness(config: config(layout: .bsp), labels: ["sC", "sG"])
+        let cal = h.world.openWindow(pid: 2, app: "Calendar")
+        h.pump()
+        h.world.hidesOnClose.insert(cal)
+        XCTAssertTrue(h.wm.closeWindow(.id(cal)))
+        h.pump()
+        XCTAssertTrue(h.logs.contains {
+            $0.contains("presence: wid=\(cal) app=\"Calendar\" onSpace(sC(#1)) -> orderedOut(sC(#1)) [sls]")
+        }, "expected sls transition log, got: \(h.logs)")
+
+        h.world.userSwitchSpace(to: h.spaceID("sG"))
+        h.pump()
+        h.world.appShowsHiddenWindow(cal, mode: .axCreateThenFocus)
+        h.pump()
+        XCTAssertTrue(h.logs.contains {
+            $0.contains("presence: wid=\(cal) app=\"Calendar\" orderedOut(sC(#1)) -> onSpace(sG(#2)) [ax_created]")
+        }, "expected ax_created transition log, got: \(h.logs)")
+        h.checkInvariants()
+    }
+
+    /// Destroying the space a minimized window came from clears its lastSpaceID hint without
+    /// untracking the live window.
+    func testDestroyedSpaceKeepsMinimizedWindowTracked() {
+        let h = Harness(config: config(layout: .bsp), labels: ["s1", "s2"])
+        let s1 = h.spaceID("s1")
+        let s2 = h.spaceID("s2")
+        h.world.userSwitchSpace(to: s2)
+        h.pump()
+        let w = h.world.openWindow(pid: 2, app: "Notes")
+        h.pump()
+        h.world.userMinimize(w, true)
+        h.pump()
+        XCTAssertEqual(h.wm.trackedPresence(id: w), .minimized(lastSpaceID: s2))
+        h.world.userSwitchSpace(to: s1)
+        h.pump()
+
+        XCTAssertTrue(h.world.removeSpace(displayID: 1, indexOnDisplay: 2))
+        h.world.windows[w]?.presence = .minimized
+        h.world.windows[w]?.spaceHint = nil
+        h.wm.spaceSetChanged()
+        h.pump()
+
+        XCTAssertEqual(h.wm.trackedPresence(id: w), .minimized(lastSpaceID: nil))
+        XCTAssertNotNil(h.wm.window(id: w))
+        h.checkInvariants()
+    }
+
+    /// `window --focus next/prev` checks WindowServer's current-space list so a window that
+    /// returned without SLS 815 or AX events is recovered instead of skipped forever.
+    func testFocusCycleRecoversSilentlyReturnedWindowOnFocusedSpace() {
+        let h = Harness(config: config(layout: .bsp), labels: ["sC", "sG"])
+        let a = h.world.openWindow(pid: 1, app: "Safari")
+        let cal = h.world.openWindow(pid: 2, app: "Calendar")
+        h.pump()
+        h.world.hidesOnClose.insert(cal)
+        XCTAssertTrue(h.wm.closeWindow(.id(cal)))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, a)
+        XCTAssertNil(h.wm.window(id: cal))
+
+        // Calendar reappears silently on sC without delivering SLS 815 or AX events.
+        h.world.appShowsHiddenWindow(cal, space: h.spaceID("sC"), mode: .silent)
+        XCTAssertTrue(h.wm.focusWindow(.next))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, cal)
+        XCTAssertEqual(h.wm.trackedPresence(id: cal), .onSpace(h.spaceID("sC")))
+        h.checkInvariants()
+    }
+
+    /// On resync, the backend's display-visible space hint for a minimized window must not
+    /// overwrite the space obi already observed before minimization.
+    func testResyncPreservesObservedMinimizedLastSpace() {
+        let h = Harness(config: config(layout: .bsp), labels: ["s1", "s2"])
+        let s1 = h.spaceID("s1")
+        let s2 = h.spaceID("s2")
+        let w = h.world.openWindow(pid: 2, app: "Notes")
+        h.pump()
+        h.world.userMinimize(w, true)
+        h.pump()
+        XCTAssertEqual(h.wm.trackedPresence(id: w), .minimized(lastSpaceID: s1))
+
+        h.world.userSwitchSpace(to: s2)
+        h.pump()
+        // Simulate backend's displayVisibleSpaceID fallback reporting current space s2 on resync.
+        h.world.windows[w]?.presence = .minimized
+        h.world.windows[w]?.spaceHint = s2
+        h.wm.resync(reason: "wake")
+        h.pump()
+        XCTAssertEqual(h.wm.trackedPresence(id: w), .minimized(lastSpaceID: s1))
+        XCTAssertEqual(h.wm.window(id: w)?.space, 1)
+    }
+
+    /// When a focused window leaves its space and macOS reports an untracked window as focused,
+    /// the model must still clear focus from the outgoing off-space window.
+    func testOffSpaceTransitionClearsFocusWhenSystemFocusesUntrackedWindow() {
+        let h = Harness(config: config(layout: .bsp), labels: ["s1", "s2"])
+        let w = h.world.openWindow(pid: 2, app: "Notes")
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, w)
+
+        // System focus jumps to an untracked window id before the minimize event lands.
+        h.world.focused = 9999
+        h.world.windows[w]?.presence = .minimized
+        h.world.windows[w]?.spaceHint = h.spaceID("s1")
+        h.wm.windowMinimized(id: w, minimized: true)
+        XCTAssertNil(h.wm.focusedWindowID, "focus must not remain on a minimized window")
+    }
+
+    /// Regression: AX focused arrives before created, the window is created while still off-space,
+    /// and `post_subscribe` moves it to `.onSpace`. `setPresence` must recover `lostFocusWindowID`.
+    func testLostFocusRecoveredWhenOffSpaceWindowEntersFirstSpace() {
+        let h = Harness(config: config(layout: .bsp), labels: ["sC", "sG"])
+        let existing = h.world.openWindow(pid: 1, app: "Safari")
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, existing)
+
+        var calID: Int?
+        h.wm.onTrackedWindowsChanged = { refs in
+            if let id = calID, refs.contains(where: { $0.id == id }) {
+                h.world.windows[id]?.presence = .onSpace(h.spaceID("sC"))
+            }
+        }
+        let cal = h.world.openWindow(pid: 2, app: "Calendar", focusEventFirst: true)
+        calID = cal
+        h.world.windows[cal]?.presence = .orderedOut
+        h.world.windows[cal]?.spaceHint = nil
+        h.pump()
+
+        XCTAssertEqual(h.wm.trackedPresence(id: cal), .onSpace(h.spaceID("sC")))
+        XCTAssertEqual(h.wm.focusedWindowID, cal)
+        h.checkInvariants()
+    }
+
+    /// Regression: a new window created while still off-space defers rules until its first
+    /// `.onSpace` transition so space rules apply instead of failing while off-space.
+    func testDeferredRulesApplyWhenOffSpaceWindowGetsFirstSpace() {
+        var cfg = config(layout: .bsp)
+        cfg.rules = [WindowRule(label: "cal", app: "^Calendar$", space: "sG")]
+        let h = Harness(config: cfg, labels: ["sC", "sG"])
+
+        var calID: Int?
+        h.wm.onTrackedWindowsChanged = { refs in
+            if let id = calID, refs.contains(where: { $0.id == id }) {
+                h.world.windows[id]?.presence = .onSpace(h.spaceID("sC"))
+            }
+        }
+        let cal = h.world.openWindow(pid: 2, app: "Calendar")
+        calID = cal
+        h.world.windows[cal]?.presence = .orderedOut
+        h.world.windows[cal]?.spaceHint = nil
+        h.pump()
+
+        XCTAssertEqual(h.wm.trackedPresence(id: cal), .onSpace(h.spaceID("sG")))
+        XCTAssertEqual(h.label(ofWindow: cal), "sG")
+        XCTAssertTrue(h.logs.contains { $0.contains("rule: wid=\(cal)") && $0.contains("deferred [off-space") })
+        h.checkInvariants()
+    }
+
+    /// Regression: applying rules to existing windows must not invoke `backend.moveWindow` for
+    /// minimized or ordered-out windows (which have no WindowServer space to move).
+    func testApplyRulesDoesNotCallBackendMoveForOffSpaceWindows() {
+        var cfg = config(layout: .bsp)
+        cfg.rules = [
+            WindowRule(label: "cal", app: "^Calendar$", space: "sG"),
+            WindowRule(label: "notes", app: "^Notes$", space: "sG"),
+        ]
+        let h = Harness(config: cfg, labels: ["sC", "sG"])
+        let cal = h.world.openWindow(pid: 2, app: "Calendar")
+        let notes = h.world.openWindow(pid: 3, app: "Notes")
+        h.pump()
+        h.world.userSwitchSpace(to: h.spaceID("sG"))
+        h.pump()
+        h.world.hidesOnClose.insert(cal)
+        XCTAssertTrue(h.wm.closeWindow(.id(cal)))
+        h.world.userMinimize(notes, true)
+        h.pump()
+
+        let movesBefore = h.world.calls.moveWindow.count
+        _ = h.wm.applyAllRulesToExistingWindows()
+        _ = h.wm.applyAdHocRule(WindowRule(label: "adhoc", app: "^(Calendar|Notes)$", space: "sC"))
+        XCTAssertEqual(h.world.calls.moveWindow.count, movesBefore, "must not call backend.moveWindow for off-space windows")
+        h.checkInvariants()
+    }
+
+    /// Regression: `resync` with `handoffFocus: false` must clear model focus if the previously
+    /// focused window went off-space and macOS reports an untracked window as focused.
+    func testResyncClearsFocusWhenFocusedWindowIsNowMinimizedAndSystemFocusUntracked() {
+        let h = Harness(config: config(layout: .bsp), labels: ["s1", "s2"])
+        let w = h.world.openWindow(pid: 2, app: "Notes")
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, w)
+
+        h.world.windows[w]?.presence = .minimized
+        h.world.windows[w]?.spaceHint = h.spaceID("s1")
+        h.world.focused = 9999
+        h.wm.resync(reason: "wake")
+        XCTAssertNil(h.wm.focusedWindowID, "resync must never leave focus on a minimized window")
+    }
+
+    /// `focusWindow(.next)` ignores minimized windows listed by SLS `0x7` without extra `windowInfo`
+    /// IPC while still recovering an ordered-out window that returned silently.
+    func testFocusCycleSkipsMinimizedWithoutExtraWindowInfoIPC() {
+        let h = Harness(config: config(layout: .bsp), labels: ["s1", "s2"])
+        let a = h.world.openWindow(pid: 1, app: "Safari")
+        let b = h.world.openWindow(pid: 2, app: "Notes")
+        let c = h.world.openWindow(pid: 3, app: "Terminal")
+        h.pump()
+        h.world.userMinimize(b, true)
+        h.pump()
+
+        let infoBefore = h.world.calls.windowInfo
+        XCTAssertTrue(h.wm.focusWindow(.next))
+        h.pump()
+        XCTAssertEqual(h.world.calls.windowInfo, infoBefore, "minimized window in SLS 0x7 must not trigger windowInfo IPC")
+        XCTAssertTrue(h.wm.focusedWindowID == a || h.wm.focusedWindowID == c)
+        h.checkInvariants()
+    }
+
+    /// Cmd+H hidden apps keep their `.onSpace` presence (with `isHidden: true` in snapshot) even if
+    /// WindowServer delivers an SLS 816 order-out event while the app is hidden.
+    func testCmdHHiddenAppStaysOnSpaceInSnapshotAcrossSLSOrderOut() {
+        let h = Harness(config: config(layout: .bsp), labels: ["s1", "s2"])
+        let a = h.world.openWindow(pid: 1, app: "Safari")
+        let notes = h.world.openWindow(pid: 2, app: "Notes")
+        h.pump()
+
+        h.world.hideApp(pid: 2, true)
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, a)
+        // Simulate WindowServer ordering out the hidden app's window after Cmd+H.
+        h.world.windows[notes]?.presence = .orderedOut
+        h.world.windows[notes]?.spaceHint = h.spaceID("s1")
+        h.wm.windowOrdered(id: notes)
+
+        XCTAssertEqual(h.wm.trackedPresence(id: notes), .onSpace(h.spaceID("s1")))
+        XCTAssertEqual(h.wm.window(id: notes)?.isHidden, true)
+        XCTAssertEqual(h.wm.window(id: notes)?.isVisible, false)
+        XCTAssertTrue(h.logs.contains { $0.contains("presence: wid=\(notes)") && $0.contains("kept onSpace") && $0.contains("[hidden, sls]") })
+    }
+
     func testWakeWhileAXDoesNotAnswerKeepsWindowsTiled() {
         // Regression: after sleep, AX did not answer during the resync, the window was
         // described as "cannot move", became floating, and the next window took the screen.

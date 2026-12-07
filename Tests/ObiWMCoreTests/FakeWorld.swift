@@ -133,13 +133,13 @@ final class FakeWorld: SystemBackend {
     private func report(_ w: SystemWindow) -> SystemWindow {
         var r = w
         r.isHidden = hiddenApps.contains(w.pid)
-        r.isVisible = !r.isHidden && !r.isMinimized
         if axUnavailable.contains(w.pid) {
             r.role = "AXWindow"
             r.subrole = "AXStandardWindow"
             r.canMove = false
             r.canResize = false
             r.isAXDescribed = false
+            if r.presence.spaceID == nil { r.presence = .offSpaceUnknown }
         }
         return r
     }
@@ -152,7 +152,7 @@ final class FakeWorld: SystemBackend {
     private func topWindow(onSpace sid: Int) -> Int? {
         zOrder.first { id in
             guard let w = windows[id] else { return false }
-            return w.spaceID == sid && !w.isMinimized && !w.isOrderedOut && !hiddenApps.contains(w.pid)
+            return w.presence == .onSpace(sid) && !hiddenApps.contains(w.pid)
         }
     }
 
@@ -187,7 +187,7 @@ final class FakeWorld: SystemBackend {
         nextWindowID += 1
         let id = nextWindowID
         let sid = space ?? activeSpace
-        windows[id] = SystemWindow(id: id, pid: pid, app: app, title: title, subrole: subrole, frame: frame, spaceID: sid)
+        windows[id] = SystemWindow(id: id, pid: pid, app: app, title: title, subrole: subrole, frame: frame, presence: .onSpace(sid))
         cellHeight[id] = cell
         raise(id)
         let takesFocus = sid == activeSpace
@@ -214,7 +214,7 @@ final class FakeWorld: SystemBackend {
         nextWindowID += 1
         let id = nextWindowID
         windows[id] = SystemWindow(id: id, pid: pid, app: app, title: title, subrole: subrole, frame: frame,
-                                   spaceID: space, layer: layer, isRoot: isRoot)
+                                   presence: .onSpace(space), layer: layer, isRoot: isRoot)
         zOrder.append(id)
         return id
     }
@@ -227,7 +227,7 @@ final class FakeWorld: SystemBackend {
         for _ in 0..<count {
             nextWindowID += 1
             let id = nextWindowID
-            windows[id] = SystemWindow(id: id, pid: pid, app: app, title: title, spaceID: activeSpace)
+            windows[id] = SystemWindow(id: id, pid: pid, app: app, title: title, presence: .onSpace(activeSpace))
             raise(id)
             ids.append(id)
         }
@@ -252,14 +252,59 @@ final class FakeWorld: SystemBackend {
         if focused == id { refocusActiveSpace() }
     }
 
+    enum ShowHiddenMode {
+        /// Normal delivery: SLS 815 plus AX focused and created.
+        case orderedAndAX
+        /// SLS 815 lost; AX focused arrives before AX created.
+        case axFocusThenCreate
+        /// SLS 815 lost; AX created arrives first (or without focus).
+        case axCreateThenFocus
+        /// SLS 815 and AX both lost (background restore); only WindowServer space list knows.
+        case silent
+    }
+
+    /// The app shows a window it hid on close (Calendar after a Dock click): same window id, now
+    /// on the active space (or `space` if given).
+    func appShowsHiddenWindow(_ id: Int, space: Int? = nil, frame: Frame? = nil, mode: ShowHiddenMode) {
+        guard windows[id] != nil else { return }
+        let targetSpace = space ?? activeSpace
+        windows[id]?.presence = .onSpace(targetSpace)
+        windows[id]?.spaceHint = nil
+        if let frame { windows[id]?.frame = frame }
+        raise(id)
+        if mode != .silent && targetSpace == activeSpace { focused = id }
+        switch mode {
+        case .orderedAndAX:
+            queue.append(.ordered(id))
+            queue.append(.focused(id))
+            queue.append(.created(id))
+        case .axFocusThenCreate:
+            queue.append(.focused(id))
+            queue.append(.created(id))
+        case .axCreateThenFocus:
+            queue.append(.created(id))
+            if targetSpace == activeSpace { queue.append(.focused(id)) }
+        case .silent:
+            break
+        }
+    }
+
     func userFocus(_ id: Int) { _ = focusWindow(id: id, pid: windows[id]?.pid ?? 0) }
 
     /// Trackpad swipe or Mission Control click.
     func userSwitchSpace(to sid: Int) { show(space: sid) }
 
     func userMinimize(_ id: Int, _ minimized: Bool) {
-        guard windows[id] != nil else { return }
-        windows[id]?.isMinimized = minimized
+        guard let w = windows[id] else { return }
+        if minimized {
+            guard !w.presence.isOrderedOut else { return }
+            windows[id]?.spaceHint = w.presence.spaceID ?? w.spaceHint
+            windows[id]?.presence = .minimized
+        } else {
+            guard w.presence.isMinimized else { return }
+            windows[id]?.presence = .onSpace(w.spaceHint ?? activeSpace)
+            windows[id]?.spaceHint = nil
+        }
         queue.append(.minimized(id, minimized))
         if minimized && focused == id { refocusActiveSpace() }
     }
@@ -274,7 +319,7 @@ final class FakeWorld: SystemBackend {
     /// only when that app is frontmost and the window can take focus.
     func backgroundKeyWindowChange(_ id: Int) {
         guard let w = windows[id] else { return }
-        if w.pid == frontmostPID(), isVisible(w.spaceID), !w.isMinimized, !hiddenApps.contains(w.pid) {
+        if w.pid == frontmostPID(), let sid = w.presence.spaceID, isVisible(sid), !hiddenApps.contains(w.pid) {
             focused = id
             raise(id)
         }
@@ -308,10 +353,18 @@ final class FakeWorld: SystemBackend {
         queue.append(.spaceSetChanged)
     }
 
-    /// The app hides or shows a window without destroying it (WindowServer 808 event).
+    /// The app hides or shows a window without destroying it (WindowServer 815/816 event).
     func setOrderedOut(_ id: Int, _ out: Bool) {
-        guard windows[id] != nil else { return }
-        windows[id]?.isOrderedOut = out
+        guard let w = windows[id] else { return }
+        if out {
+            guard !w.presence.isMinimized else { return }
+            windows[id]?.spaceHint = w.presence.spaceID ?? w.spaceHint
+            windows[id]?.presence = .orderedOut
+        } else {
+            guard w.presence.isOrderedOut else { return }
+            windows[id]?.presence = .onSpace(w.spaceHint ?? activeSpace)
+            windows[id]?.spaceHint = nil
+        }
         queue.append(.ordered(id))
         if out && focused == id { refocusActiveSpace() }
     }
@@ -405,6 +458,9 @@ final class FakeWorld: SystemBackend {
     /// Apps whose AX does not answer (screen locked after wake, hung app): descriptions
     /// come without AX, like the real backend's fallback.
     var axUnavailable: Set<Int32> = []
+    /// Windows whose `windowInfo` transiently fails (busy app, stale AXUIElement), while SkyLight
+    /// space and bounds queries still answer.
+    var windowInfoUnavailable: Set<Int> = []
 
     func listAllWindows(resolveHidden: Bool) -> [SystemWindow] {
         calls.listAllWindows += 1
@@ -418,16 +474,35 @@ final class FakeWorld: SystemBackend {
 
     func windowInfo(id: Int) -> SystemWindow? {
         calls.windowInfo += 1
+        if windowInfoUnavailable.contains(id) { return nil }
         return windows[id].map(report)
     }
 
+    /// Matches SkyLight `0x7` ("include minimized"): lists windows on `spaceID` plus windows
+    /// minimized from `spaceID`, excluding ordered-out windows.
     func windowIDs(onSpace spaceID: Int) -> [Int] {
         calls.windowIDsOnSpace += 1
-        return zOrder.filter { windows[$0]?.spaceID == spaceID && windows[$0]?.isOrderedOut == false }
+        return zOrder.filter {
+            guard let w = windows[$0] else { return false }
+            switch w.presence {
+            case .onSpace(let sid): return sid == spaceID
+            case .minimized: return w.spaceHint == spaceID
+            case .orderedOut, .offSpaceUnknown: return false
+            }
+        }
     }
 
-    func windowSpaceID(id: Int) -> Int? { windows[id]?.spaceID }
-    func windowIsOrderedOut(id: Int) -> Bool { windows[id]?.isOrderedOut ?? false }
+    func windowSpaceID(id: Int) -> Int? { windows[id]?.presence.spaceID }
+
+    func windowPresence(id: Int) -> SystemWindowPresence {
+        guard let w = windows[id] else { return .offSpaceUnknown }
+        switch w.presence {
+        case .onSpace(let sid): return .onSpace(sid)
+        case .minimized: return axUnavailable.contains(w.pid) ? .offSpaceUnknown : .minimized
+        case .orderedOut: return axUnavailable.contains(w.pid) ? .offSpaceUnknown : .orderedOut
+        case .offSpaceUnknown: return .offSpaceUnknown
+        }
+    }
     func focusedWindowID() -> Int? { focused }
     func frontmostPID() -> Int32? { focused.flatMap { windows[$0]?.pid } }
     func windowTitle(id: Int) -> String? { windows[id]?.title }
@@ -451,16 +526,16 @@ final class FakeWorld: SystemBackend {
     }
 
     func focusWindow(id: Int, pid: Int32) -> Bool {
-        guard let w = windows[id] else { return false }
+        guard let w = windows[id], let sid = w.presence.spaceID else { return false }
         calls.focusWindow.append(id)
         if refusesFocus.contains(pid) { return true } // the call "succeeds", nothing happens
         unhide(pid)
         let previousPID = focused.flatMap { windows[$0]?.pid }
-        if !isVisible(w.spaceID) {
+        if !isVisible(sid) {
             // macOS follows the activated window to its space.
-            show(space: w.spaceID, activate: false)
+            show(space: sid, activate: false)
         }
-        activeSpace = w.spaceID
+        activeSpace = sid
         focused = id
         raise(id)
         if previousPID != pid { queue.append(.appActivated(pid)) }
@@ -486,9 +561,10 @@ final class FakeWorld: SystemBackend {
     }
 
     func moveWindow(id: Int, toSpaceID: Int) -> Bool {
-        guard windows[id] != nil, spaces.contains(where: { $0.id == toSpaceID }) else { return false }
+        guard let w = windows[id], w.presence.spaceID != nil,
+              spaces.contains(where: { $0.id == toSpaceID }) else { return false }
         calls.moveWindow.append((id, toSpaceID))
-        windows[id]?.spaceID = toSpaceID
+        windows[id]?.presence = .onSpace(toSpaceID)
         return true
     }
 
@@ -582,29 +658,50 @@ final class Harness {
     func checkInvariants(file: StaticString = #filePath, line: UInt = #line) {
         let snap = wm.snapshot
         // The model knows every window and where it lives.
-        for w in world.windows.values where !w.isOrderedOut {
+        for w in world.windows.values {
+            let trackedP = wm.trackedPresence(id: w.id)
+            XCTAssertNotNil(trackedP, "window \(w.id) (\(w.app)) is missing from tracked", file: file, line: line)
+            switch (trackedP, w.presence) {
+            case (.onSpace(let a)?, .onSpace(let b)):
+                XCTAssertEqual(a, b, "window \(w.id) presence space", file: file, line: line)
+            case (.minimized?, .minimized), (.orderedOut?, .orderedOut):
+                break
+            default:
+                XCTFail("window \(w.id) presence mismatch: model=\(String(describing: trackedP)) world=\(w.presence)", file: file, line: line)
+            }
+            guard !w.presence.isOrderedOut else { continue }
             guard let known = snap.windows.first(where: { $0.id == w.id }) else {
                 XCTFail("window \(w.id) (\(w.app)) is missing from the model", file: file, line: line)
                 continue
             }
-            let worldIndex = world.spaces.firstIndex { $0.id == w.spaceID }.map { $0 + 1 }
-            XCTAssertEqual(known.space, worldIndex, "window \(w.id) space", file: file, line: line)
+            if let expectedSpace = w.presence.spaceID ?? w.spaceHint {
+                let worldIndex = world.spaces.firstIndex { $0.id == expectedSpace }.map { $0 + 1 }
+                XCTAssertEqual(known.space, worldIndex, "window \(w.id) space", file: file, line: line)
+            }
         }
-        for w in snap.windows where world.windows[w.id] == nil || world.windows[w.id]?.isOrderedOut == true {
+        for w in snap.windows where world.windows[w.id] == nil || world.windows[w.id]?.presence.isOrderedOut == true {
             XCTFail("model shows window \(w.id) that no longer exists or is hidden", file: file, line: line)
         }
-        // Focus and active space follow the system.
+        // Focus and active space follow the system; focus never sits on an off-space window.
         XCTAssertEqual(wm.focusedWindowID, world.focused, "focused window", file: file, line: line)
+        if let fid = wm.focusedWindowID {
+            XCTAssertNotNil(wm.trackedPresence(id: fid)?.spaceID, "focused window \(fid) must be on a space", file: file, line: line)
+        }
         XCTAssertEqual(snap.spaces.first(where: \.hasFocus)?.id, world.activeSpace, "active space", file: file, line: line)
         XCTAssertEqual(wm.switchState, .idle, "space switch left pending", file: file, line: line)
 
-        // Trees hold exactly the windows that should be tiled.
+        // Trees hold exactly the windows that should be tiled; no off-space window is ever in a tree.
+        let presences = wm.allTrackedPresences
         for sp in snap.spaces {
+            let treeIDs = wm.viewWindowIDs(spaceID: sp.id)
+            for wid in treeIDs {
+                XCTAssertEqual(presences[wid]?.spaceID, sp.id, "tree of space \(sp.index) contains window \(wid) with presence \(String(describing: presences[wid]))", file: file, line: line)
+            }
             let expected = Set(snap.windows.filter {
                 $0.space == sp.index && !$0.isFloating && !$0.isMinimized && !$0.isHidden && !$0.isNativeFullscreen
-                    && world.windows[$0.id]?.isOrderedOut != true
+                    && world.windows[$0.id]?.presence.isOrderedOut != true
             }.map(\.id))
-            XCTAssertEqual(Set(wm.viewWindowIDs(spaceID: sp.id)), expected, "tree of space \(sp.index)", file: file, line: line)
+            XCTAssertEqual(Set(treeIDs), expected, "tree of space \(sp.index)", file: file, line: line)
 
             // Visible tiled spaces are actually laid out, checked against the world, not the model.
             guard sp.isVisible, sp.type != "float", !expected.isEmpty, !wm.isSettling(spaceID: sp.id) else { continue }

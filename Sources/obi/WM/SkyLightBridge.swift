@@ -489,6 +489,18 @@ final class SkyLightBridge {
         return fn(name as CFString, 0) == .success
     }
 
+    /// Activates a process without raising or focusing any of its windows (`kCPSNoWindows`),
+    /// used to hand focus to Finder when activating an empty display.
+    func focusProcessNoWindows(pid: pid_t) -> Bool {
+        guard let getPSN = fnGetProcessForPID,
+              let setFront = fnSetFrontProcessWithOptions else {
+            return false
+        }
+        var psn = ProcessSerialNumber()
+        guard getPSN(pid, &psn) == noErr else { return false }
+        return setFront(&psn, 0, 0x400) == .success // kCPSNoWindows
+    }
+
     func focusWindowPSN(pid: pid_t, wid: UInt32) -> Bool {
         guard let getPSN = fnGetProcessForPID,
               let setFront = fnSetFrontProcessWithOptions else {

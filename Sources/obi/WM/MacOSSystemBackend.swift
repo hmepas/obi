@@ -591,8 +591,41 @@ final class MacOSSystemBackend: SystemBackend {
         guard let d = listDisplays().first(where: { $0.uuid == uuid }) else { return }
         let pt = CGPoint(x: d.frame.midX, y: d.frame.midY)
         warpMouse(x: pt.x, y: pt.y)
-        CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
-        CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
+
+        // Make Finder frontmost with kCPSNoWindows before clicking the empty desktop: when this
+        // runs from an Option hotkey (e.g. alt-j), a click on Finder while another app is still
+        // frontmost is handled by macOS as Option+click and hides that app. Waiting briefly for
+        // Finder to become frontmost keeps the click from racing ahead of activation.
+        if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
+            let finderPID = finder.processIdentifier
+            if sls.focusProcessNoWindows(pid: finderPID) {
+                for _ in 0..<40 {
+                    if frontmostAppPID() == finderPID { break }
+                    usleep(5_000)
+                }
+            }
+        }
+
+        // Also post the click from a private event source with cleared flags so held hotkey
+        // modifiers do not leak into the synthetic mouse events.
+        let src = CGEventSource(stateID: .privateState)
+        guard let down = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: pt, mouseButton: .left),
+              let up = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: pt, mouseButton: .left) else {
+            return
+        }
+        down.flags = []
+        up.flags = []
+        down.post(tap: .cgSessionEventTap)
+        up.post(tap: .cgSessionEventTap)
+    }
+
+    private func frontmostAppPID() -> pid_t? {
+        var appRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedApplicationAttribute as CFString, &appRef) == .success,
+              let appRef else { return nil }
+        var pid: pid_t = 0
+        AXUIElementGetPid(appRef as! AXUIElement, &pid)
+        return pid > 0 ? pid : nil
     }
 
     func warpMouse(x: Double, y: Double) {

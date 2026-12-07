@@ -96,6 +96,27 @@ final class WMControllerTests: XCTestCase {
         h.checkInvariants()
     }
 
+    func testBackgroundFocusEventDoesNotOverwritePendingLostFocus() {
+        let world = FakeWorld()
+        let h = Harness(world: world)
+
+        // Window A genuinely gets system focus before its AXWindowCreated event arrives.
+        let a = world.addExistingWindow(pid: 1, app: "Ghostty", space: 10)
+        let b = world.addExistingWindow(pid: 2, app: "Safari", space: 10)
+        world.focused = a
+        h.wm.windowFocused(id: a)
+
+        // Untracked background window B emits a focus event while A remains system-focused;
+        // it must not clobber A's pending lostFocus entry.
+        h.wm.windowFocused(id: b)
+        h.wm.windowCreated(id: a)
+        XCTAssertEqual(h.wm.focusedWindowID, a, "pending lostFocus for A must survive a background focus event")
+
+        h.wm.windowCreated(id: b)
+        XCTAssertEqual(h.wm.focusedWindowID, a, "creating unfocused background window B must not steal focus from A")
+        h.checkInvariants()
+    }
+
     func testOneShotRuleAppliesToAppLaunchNotToNewWindowsOfARunningApp() {
         // Regression: cmd-n in an already running Ghostty sent the new window to sT because
         // the one-shot "Ghostty starts on sT" rule fired on the first window after obi started.
@@ -452,6 +473,27 @@ final class WMControllerTests: XCTestCase {
         h.world.queue.append(contentsOf: created)
         h.pump()
         XCTAssertEqual(h.wm.focusedWindowID, y)
+        h.checkInvariants()
+    }
+
+    func testStaleLostFocusDroppedWhenSystemFocusChangesSilently() {
+        let world = FakeWorld()
+        let existing = world.addExistingWindow(pid: 2, app: "Ghostty", space: 10)
+        world.focused = existing
+        let h = Harness(world: world)
+        XCTAssertEqual(h.wm.focusedWindowID, existing)
+
+        // X genuinely gets system focus before its creation event, so lostFocusWindowID holds X.
+        let x = world.addExistingWindow(pid: 1, app: "Safari", space: 10)
+        world.focused = x
+        h.wm.windowFocused(id: x)
+
+        // System focus moves back to `existing` without a focus notification, leaving
+        // lostFocusWindowID pointing at X until X is created.
+        world.focused = existing
+        h.wm.windowCreated(id: x)
+
+        XCTAssertEqual(h.wm.focusedWindowID, existing, "recoverLostFocus must recheck system focus before applying")
         h.checkInvariants()
     }
 

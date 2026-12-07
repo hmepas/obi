@@ -599,8 +599,8 @@ final class MacOSSystemBackend: SystemBackend {
         if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
             let finderPID = finder.processIdentifier
             if sls.focusProcessNoWindows(pid: finderPID) {
-                for _ in 0..<40 {
-                    if frontmostAppPID() == finderPID { break }
+                let deadline = DispatchTime.now() + .milliseconds(200)
+                while frontmostAppPID() != finderPID, DispatchTime.now() < deadline {
                     usleep(5_000)
                 }
             }

@@ -1,65 +1,141 @@
 import AppKit
 
-/// Bar content: [spaces group][process group] … [data group]. Groups hide when empty.
+/// Bar content:
+/// - Notch display: `[spaces]` … `[windows, layout]` | notch | `[mode]` … `[data]`
+/// - No notch:      `[spaces]` … `[windows, layout] [mode]` (anchored at screen centre) … `[data]`
+/// Groups hide when empty.
 final class BarLayout {
     struct Slots {
         var left: [Widget]
-        var afterSpaces: [Widget]
+        var centerLeft: [Widget]
+        var centerRight: [Widget]
         var right: [Widget]
-        var all: [Widget] { left + afterSpaces + right }
+        var all: [Widget] { left + centerLeft + centerRight + right }
+    }
+
+    struct NotchSpan: Equatable {
+        /// Horizontal bounds of the display notch in bar coordinates.
+        let left: CGFloat
+        let right: CGFloat
+
+        static func forScreen(_ screen: NSScreen?) -> NotchSpan? {
+            guard let screen,
+                  let leftArea = screen.auxiliaryTopLeftArea,
+                  let rightArea = screen.auxiliaryTopRightArea else { return nil }
+            let left = leftArea.maxX - screen.frame.minX
+            let right = rightArea.minX - screen.frame.minX
+            guard right > left else { return nil }
+            return NotchSpan(left: left, right: right)
+        }
     }
 
     let root = NSView()
-    private var groups: [GroupView] = []
-    private var constraints: [NSLayoutConstraint] = []
-    private var separatorObserver: NSKeyValueObservation?
+    private var leftGroup: GroupView?
+    private var centerLeftGroup: GroupView?
+    private var centerRightGroup: GroupView?
+    private var rightGroup: GroupView?
+    private var theme: Theme?
+    private var notch: NotchSpan?
+    private var baseConstraints: [NSLayoutConstraint] = []
+    private var anchorConstraints: [NSLayoutConstraint] = []
+    private var modeRightConstraint: NSLayoutConstraint?
+    private var modeHiddenObserver: NSKeyValueObservation?
 
     init() {
         root.translatesAutoresizingMaskIntoConstraints = false
     }
 
-    func set(_ slots: Slots, theme: Theme) {
-        NSLayoutConstraint.deactivate(constraints)
-        constraints.removeAll()
-        separatorObserver = nil
+    func set(_ slots: Slots, theme: Theme, notch: NotchSpan?) {
+        NSLayoutConstraint.deactivate(baseConstraints)
+        NSLayoutConstraint.deactivate(anchorConstraints)
+        baseConstraints.removeAll()
+        anchorConstraints.removeAll()
+        modeRightConstraint = nil
+        modeHiddenObserver = nil
         root.subviews.forEach { $0.removeFromSuperview() }
 
         let left = GroupView(theme: theme, background: theme.roles.groupBg)
-        let after = GroupView(theme: theme, background: theme.roles.groupBg)
+        let centerLeft = GroupView(theme: theme, background: theme.roles.groupBg)
+        let centerRight = GroupView(theme: theme, background: theme.roles.groupBg)
         let right = GroupView(theme: theme, background: theme.roles.dataGroupBg, separator: theme.roles.dataSeparator)
         left.setChildren(slots.left.map(\.view))
-        after.setChildren(slots.afterSpaces.map(\.view))
+        centerLeft.setChildren(slots.centerLeft.map(\.view))
+        centerRight.setChildren(slots.centerRight.map(\.view))
         right.setChildren(slots.right.map(\.view))
-        groups = [left, after, right]
 
-        var leadingViews: [NSView] = [left]
-        if let color = theme.roles.groupSeparator {
-            let sep = GroupView.hairline(color: color, height: 16)
-            sep.isHidden = after.isHidden
-            separatorObserver = after.observe(\.isHidden) { [weak sep] view, _ in sep?.isHidden = view.isHidden }
-            leadingViews.append(sep)
-        }
-        leadingViews.append(after)
-        let leading = NSStackView(views: leadingViews)
-        leading.orientation = .horizontal
-        leading.spacing = theme.metrics.groupGap
-        leading.alignment = .centerY
-        leading.detachesHiddenViews = true
-        leading.translatesAutoresizingMaskIntoConstraints = false
-        leading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        // Too many spaces / windows must clip here, not widen the panel past the screen edge.
-        leading.setClippingResistancePriority(.defaultLow, for: .horizontal)
-        leading.clipsToBounds = true
-        root.addSubview(leading)
-        root.addSubview(right)
+        // If spaces and windows ever compete for the left half, overflowing window pills detach first.
+        centerLeft.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        centerLeft.stack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        centerLeft.stack.setClippingResistancePriority(.defaultLow, for: .horizontal)
 
-        constraints = [
-            leading.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: theme.metrics.leftInset),
-            leading.centerYAnchor.constraint(equalTo: root.centerYAnchor),
+        for g in [left, centerLeft, centerRight, right] { root.addSubview(g) }
+        leftGroup = left
+        centerLeftGroup = centerLeft
+        centerRightGroup = centerRight
+        rightGroup = right
+        self.theme = theme
+        self.notch = notch
+
+        let leftCollision = left.trailingAnchor.constraint(
+            lessThanOrEqualTo: centerLeft.leadingAnchor,
+            constant: -theme.metrics.groupGap
+        )
+        // Above NSStackView's detachOnlyIfNecessary (900) so window pills detach before overlapping,
+        // below required (1000) so a very wide spaces row never breaks layout.
+        leftCollision.priority = .init(950)
+
+        let modeCollision = centerRight.trailingAnchor.constraint(
+            lessThanOrEqualTo: right.leadingAnchor,
+            constant: -theme.metrics.groupGap
+        )
+        modeCollision.priority = .defaultHigh
+        modeRightConstraint = modeCollision
+
+        baseConstraints = [
+            left.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: theme.metrics.leftInset),
+            left.centerYAnchor.constraint(equalTo: root.centerYAnchor),
+            centerLeft.centerYAnchor.constraint(equalTo: root.centerYAnchor),
+            centerRight.centerYAnchor.constraint(equalTo: root.centerYAnchor),
             right.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -theme.metrics.rightInset),
             right.centerYAnchor.constraint(equalTo: root.centerYAnchor),
-            leading.trailingAnchor.constraint(lessThanOrEqualTo: right.leadingAnchor, constant: -theme.metrics.groupGap),
+            leftCollision,
         ]
-        NSLayoutConstraint.activate(constraints)
+        NSLayoutConstraint.activate(baseConstraints)
+        modeCollision.isActive = !centerRight.isHidden
+        modeHiddenObserver = centerRight.observe(\.isHidden) { [weak self] view, _ in
+            self?.modeRightConstraint?.isActive = !view.isHidden
+        }
+
+        applyAnchors()
+    }
+
+    func updateNotch(_ notch: NotchSpan?) {
+        guard notch != self.notch else { return }
+        self.notch = notch
+        applyAnchors()
+    }
+
+    private func applyAnchors() {
+        NSLayoutConstraint.deactivate(anchorConstraints)
+        anchorConstraints.removeAll()
+        guard let theme, let centerLeft = centerLeftGroup, let centerRight = centerRightGroup else { return }
+
+        if let notch {
+            let margin = max(0, 6 - theme.metrics.groupPaddingH)
+            anchorConstraints = [
+                centerLeft.trailingAnchor.constraint(equalTo: root.leadingAnchor, constant: notch.left - margin),
+                centerRight.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: notch.right + margin),
+            ]
+        } else {
+            // No notch: layout badge ends at screen centre; mode badge sits immediately to its right.
+            let modeGap = theme.roles.groupBg.alphaComponent > 0
+                ? theme.metrics.groupGap
+                : theme.metrics.gap - 2 * theme.metrics.groupPaddingH
+            anchorConstraints = [
+                centerLeft.trailingAnchor.constraint(equalTo: root.centerXAnchor, constant: theme.metrics.groupPaddingH),
+                centerRight.leadingAnchor.constraint(equalTo: centerLeft.trailingAnchor, constant: modeGap),
+            ]
+        }
+        NSLayoutConstraint.activate(anchorConstraints)
     }
 }

@@ -30,7 +30,6 @@ enum Segmented {
                 badgeText: p.bg,
                 danger: p.red,
                 separator: p.fg.withAlphaComponent(0.35),
-                groupSeparator: nil,
                 dataSeparator: NSColor(hex: 0x1E2130),
                 sliderTrack: track
             ),
@@ -51,7 +50,8 @@ enum Segmented {
                 spaceIconSize: 11,
                 spaceIconGap: 5,
                 leftInset: 10,
-                rightInset: 8
+                rightInset: 8,
+                outerRing: false
             )
         )
     }()

@@ -19,14 +19,26 @@ class PillView: NSView {
 
     private var trackingArea: NSTrackingArea?
     private var pressed = false
+    /// Ring drawn just outside the bounds when `theme.metrics.outerRing` is set,
+    /// so a ringed pill keeps the size of its neighbours.
+    private let ringLayer: CALayer?
 
     init(theme: Theme, paddingH: CGFloat? = nil) {
         self.theme = theme
         self.background = theme.roles.pillBg
+        self.ringLayer = theme.metrics.outerRing ? CALayer() : nil
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = theme.metrics.pillRadius
-        layer?.masksToBounds = true
+        if let ringLayer {
+            ringLayer.isHidden = true
+            // Keep clipping off so the outer ring and floats shadow aren't cut off;
+            // cornerRadius alone still rounds the background.
+            clipsToBounds = false
+            layer?.addSublayer(ringLayer)
+        } else {
+            layer?.masksToBounds = true
+        }
         translatesAutoresizingMaskIntoConstraints = false
         stack.orientation = .horizontal
         stack.alignment = .centerY
@@ -49,15 +61,39 @@ class PillView: NSView {
 
     override func updateLayer() {
         layer?.backgroundColor = floats ? NSColor.clear.cgColor : background.cgColor
-        let border = (hovered ? hoverRing : nil) ?? ring
-        layer?.borderColor = border?.cgColor
-        layer?.borderWidth = border == nil ? 0 : (hovered && hoverRing != nil ? 1.5 : 1)
-        // The shadow follows the content's alpha; masking to bounds would clip it.
-        layer?.masksToBounds = !floats
+        if ringLayer != nil {
+            layoutRing()
+        } else {
+            let border = (hovered ? hoverRing : nil) ?? ring
+            layer?.borderColor = border?.cgColor
+            layer?.borderWidth = border == nil ? 0 : (hovered && hoverRing != nil ? 1.5 : 1)
+            // The shadow follows the content's alpha; masking to bounds would clip it.
+            layer?.masksToBounds = !floats
+        }
         layer?.shadowOpacity = floats ? 0.6 : 0
         layer?.shadowRadius = 2
         layer?.shadowOffset = CGSize(width: 0, height: -1.5)
         layer?.shadowColor = NSColor.black.cgColor
+    }
+
+    override func layout() {
+        super.layout()
+        layoutRing()
+    }
+
+    private func layoutRing() {
+        guard let ringLayer else { return }
+        let border = (hovered ? hoverRing : nil) ?? ring
+        let width: CGFloat = border == nil ? 0 : (hovered && hoverRing != nil ? 1.5 : 1)
+        // A plain sublayer animates every change implicitly; the view's own layer never did.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        ringLayer.isHidden = border == nil
+        ringLayer.frame = bounds.insetBy(dx: -width, dy: -width)
+        ringLayer.cornerRadius = theme.metrics.pillRadius + width
+        ringLayer.borderColor = border?.cgColor
+        ringLayer.borderWidth = width
+        CATransaction.commit()
     }
 
     override func updateTrackingAreas() {

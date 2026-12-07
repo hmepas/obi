@@ -54,8 +54,7 @@ struct Roles {
     let layoutBadgeText: NSColor
     let badgeText: NSColor
     let danger: NSColor
-    let separator: NSColor        // dot between displays in the spaces group
-    let groupSeparator: NSColor?  // vertical hairline between spaces and process groups
+    let separator: NSColor        // short bar between displays in the spaces group
     let dataSeparator: NSColor?   // vertical hairline between data widgets
     let sliderTrack: NSColor
 }
@@ -77,6 +76,7 @@ struct Metrics {
     let spaceIconGap: CGFloat
     let leftInset: CGFloat
     let rightInset: CGFloat
+    let outerRing: Bool       // ring drawn outside pill bounds rather than inset
 }
 
 struct Theme {

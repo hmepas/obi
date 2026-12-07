@@ -6,11 +6,12 @@ enum WidgetRegistry {
         let t = ctx.theme
         return .init(
             left: [SpacesWidget(theme: t)],
-            afterSpaces: [ProcessWidget(theme: t)],
+            centerLeft: [ProcessWidget(theme: t)],
+            centerRight: [ModeWidget(theme: t)],
             right: [
                 ZoomWidget(theme: t), NetstatsWidget(theme: t), CpuWidget(theme: t), MemoryWidget(theme: t),
                 MicWidget(theme: t), SoundWidget(theme: t), WifiWidget(theme: t), KeyboardWidget(theme: t),
-                DateWidget(theme: t), TimeWidget(theme: t),
+                DateTimeWidget(theme: t),
             ]
         )
     }

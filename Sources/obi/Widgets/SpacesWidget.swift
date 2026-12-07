@@ -114,15 +114,21 @@ final class SpacesWidget: Widget {
     }
 
     private func makeSeparator() -> NSView {
-        let dot = NSView()
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        dot.wantsLayer = true
-        dot.layer?.backgroundColor = theme.roles.separator.cgColor
-        dot.layer?.cornerRadius = 2.5
+        let bar = NSView()
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.wantsLayer = true
+        bar.layer?.backgroundColor = theme.roles.separator.cgColor
+        let transparentBar = theme.roles.barBg.alphaComponent == 0 && theme.roles.groupBg.alphaComponent == 0
+        let width: CGFloat = transparentBar ? 3 : 2
+        bar.layer?.cornerRadius = width / 2
+        if transparentBar {
+            bar.layer?.borderColor = theme.roles.text.withAlphaComponent(0.25).cgColor
+            bar.layer?.borderWidth = 0.5
+        }
         NSLayoutConstraint.activate([
-            dot.widthAnchor.constraint(equalToConstant: 5),
-            dot.heightAnchor.constraint(equalToConstant: 5),
+            bar.widthAnchor.constraint(equalToConstant: width),
+            bar.heightAnchor.constraint(equalToConstant: 12),
         ])
-        return dot
+        return bar
     }
 }

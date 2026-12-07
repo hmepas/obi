@@ -113,15 +113,18 @@ certificate is enough (Keychain Access → Certificate Assistant → Create a Ce
 
 Releases: `scripts/package.sh X.Y.Z` builds and signs `obi.app` and zips it for the GitHub
 release the formula downloads. Homebrew's build sandbox cannot read the login keychain, so the
-formula does not build from source. Shipping a change to a Homebrew install:
+formula does not build from source. `scripts/release.sh [X.Y.Z] [NOTES]` ships a change to the
+Homebrew install in one go and can be rerun with the same version after a failure. Without a
+version it takes the next patch (or resumes the version an unfinished run bumped). It runs:
 
 ```sh
+swift test
 # bump the version in Sources/obi/main.swift, commit "obi X.Y.Z"
 git tag vX.Y.Z && git push origin main vX.Y.Z
 scripts/package.sh X.Y.Z                              # prints the zip path and its sha256
-gh release create vX.Y.Z .build/dist/obi-X.Y.Z-arm64.zip --title vX.Y.Z --notes "..."
+gh release create vX.Y.Z .build/dist/obi-X.Y.Z-arm64.zip --title vX.Y.Z --notes "..."   # or --generate-notes
 # in hmepas/homebrew-formulae: scripts/update-formula.sh obi X.Y.Z, commit "obi X.Y.Z", push
-brew update && brew upgrade obi && brew services restart obi
+brew update && brew upgrade obi && scripts/dev-run.sh stop && brew services restart obi
 ```
 
 ## Trying it next to yabai
@@ -133,6 +136,8 @@ socket, state file, config and log, and does not touch the installed obi or the 
 scripts/dev-run.sh start     # build and run; config ~/.config/obi/obi-wm-dev.toml (created from the example)
 scripts/dev-run.sh log       # follow ~/Library/Logs/obi-dev.log
 scripts/dev-run.sh stop
+scripts/dev-run.sh swap      # build and run in place of the installed obi: its config, socket, hotkeys
+scripts/dev-run.sh prod      # stop the dev build, start the installed obi again
 ```
 
 Two tiling window managers fight over the same windows, so stop yabai while the dev instance

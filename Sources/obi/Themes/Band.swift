@@ -30,7 +30,6 @@ enum Band {
                 badgeText: p.bg,
                 danger: p.red,
                 separator: p.fg.withAlphaComponent(0.35),
-                groupSeparator: highlight,
                 dataSeparator: nil,
                 sliderTrack: highlight
             ),
@@ -51,7 +50,8 @@ enum Band {
                 spaceIconSize: 12,
                 spaceIconGap: 5,
                 leftInset: 12,
-                rightInset: 10
+                rightInset: 10,
+                outerRing: false
             )
         )
     }()

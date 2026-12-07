@@ -56,6 +56,7 @@ final class Runtime {
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
             self?.panel?.place()
+            self?.layout.updateNotch(BarLayout.NotchSpan.forScreen(NSScreen.screens.first))
         }
 
         if config.wm.enabled {
@@ -161,7 +162,7 @@ final class Runtime {
 
         let ctx = Context(config: config, theme: theme, wm: store, scheduler: scheduler, shell: shell, log: log)
         let slots = WidgetRegistry.make(ctx)
-        layout.set(slots, theme: theme)
+        layout.set(slots, theme: theme, notch: BarLayout.NotchSpan.forScreen(NSScreen.screens.first))
         widgets = slots.all
         widgets.forEach { $0.start(ctx) }
         log.info("widgets built: \(widgets.count), theme \(theme.name)")

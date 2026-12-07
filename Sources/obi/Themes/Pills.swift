@@ -23,12 +23,11 @@ enum Pills {
                 fullscreenBg: p.yellow,
                 visibleRing: p.fg.withAlphaComponent(0.6),
                 hoverRing: p.white.withAlphaComponent(0.75),
-                layoutBadgeBg: p.bgAlt,
-                layoutBadgeText: p.white,
+                layoutBadgeBg: p.minor,
+                layoutBadgeText: p.fg,
                 badgeText: p.minor,
                 danger: p.red,
-                separator: p.fg.withAlphaComponent(0.35),
-                groupSeparator: nil,
+                separator: p.minor,
                 dataSeparator: nil,
                 sliderTrack: p.bg
             ),
@@ -49,7 +48,8 @@ enum Pills {
                 spaceIconSize: 11,
                 spaceIconGap: 6,
                 leftInset: 0,
-                rightInset: 9
+                rightInset: 9,
+                outerRing: true
             )
         )
     }()

@@ -1,22 +1,15 @@
 import AppKit
 import ObiWMCore
 
-/// Windows of the focused space (any display) as app icons, preceded by the space layout badge,
-/// the space label when the space is hidden from SpacesWidget (`[spaces] show_excluded_when_focused`),
-/// and the Hammerspoon mode badge read from the mode file.
+/// Windows of the focused space (any display) as app icons sorted left-to-right, followed by
+/// the space label when hidden from SpacesWidget (`[spaces] show_excluded_when_focused`) and
+/// the space layout badge (`bsp` / `stack` / `float`) anchored on the right edge of the group.
 final class ProcessWidget: Widget {
-    private struct Mode: Decodable {
-        let mode: String
-        let color: String
-    }
-
     private let theme: Theme
     private let stack = NSStackView()
     var view: NSView { stack }
     private var ctx: Context!
     private var sub: WMStore.Subscription?
-    private var mode = Mode(mode: "", color: "")
-    private var watcher: DispatchSourceFileSystemObject?
 
     init(theme: Theme) {
         self.theme = theme
@@ -24,57 +17,20 @@ final class ProcessWidget: Widget {
         stack.alignment = .centerY
         stack.spacing = theme.metrics.gap
         stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        stack.setClippingResistancePriority(.defaultLow, for: .horizontal)
         stack.isHidden = true
     }
 
     func start(_ ctx: Context) {
         self.ctx = ctx
-        readMode()
-        watchModeFile()
         sub = ctx.wm.subscribe { [weak self] snap in self?.render(snap) }
         render(ctx.wm.snapshot)
     }
 
     func stop() {
         sub?.cancel()
-        watcher?.cancel()
-        watcher = nil
-    }
-
-    /// Hammerspoon rewrites the mode file in place; watching it means no HTTP ping is required
-    /// (the dev instance on another port would otherwise never hear about mode changes).
-    private func watchModeFile() {
-        watcher?.cancel()
-        let fd = open(ctx.config.modeFile, O_EVTONLY)
-        guard fd >= 0 else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.watchModeFile() }
-            return
-        }
-        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .extend, .delete, .rename], queue: .main)
-        source.setEventHandler { [weak self, weak source] in
-            guard let self, let source else { return }
-            let flags = source.data
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
-                guard let self else { return }
-                self.readMode()
-                self.render(self.ctx.wm.snapshot)
-            }
-            if flags.contains(.delete) || flags.contains(.rename) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.watchModeFile() }
-            }
-        }
-        source.setCancelHandler { close(fd) }
-        source.resume()
-        watcher = source
-    }
-
-    private func readMode() {
-        guard let data = FileManager.default.contents(atPath: ctx.config.modeFile),
-              let parsed = try? JSONDecoder().decode(Mode.self, from: data) else {
-            mode = Mode(mode: "", color: "")
-            return
-        }
-        mode = parsed
+        sub = nil
     }
 
     private func render(_ snap: Snapshot) {
@@ -85,28 +41,6 @@ final class ProcessWidget: Widget {
         guard let space = snap.focusedSpace else {
             stack.isHidden = true
             return
-        }
-
-        let layout = PillView(theme: theme)
-        layout.background = theme.roles.layoutBadgeBg
-        _ = layout.addLabel(space.type, color: theme.roles.layoutBadgeText)
-        stack.addArrangedSubview(layout)
-
-        // An excluded space has no pill in SpacesWidget; name it here so the user still sees where they are.
-        if ctx.config.spacesShowExcludedWhenFocused && ctx.config.spacesExclude.contains(space.label) {
-            let pill = PillView(theme: theme, paddingH: theme.metrics.spacePaddingH)
-            pill.background = theme.roles.focusedBg
-            _ = pill.addLabel(space.label.isEmpty ? String(space.index) : space.label, color: theme.roles.focusedText)
-            stack.addArrangedSubview(pill)
-        }
-
-        let modeName = mode.mode.trimmingCharacters(in: .whitespaces)
-        if !modeName.isEmpty && modeName != "default" {
-            let badge = PillView(theme: theme)
-            badge.background = theme.palette.color(named: mode.color) ?? theme.roles.pillBg
-            let label = badge.addLabel(modeName.uppercased(), color: theme.roles.badgeText)
-            label.font = NSFontManager.shared.convert(theme.font, toHaveTrait: .italicFontMask)
-            stack.addArrangedSubview(badge)
         }
 
         let excluded = ctx.config.appsExclude
@@ -139,7 +73,22 @@ final class ProcessWidget: Widget {
             }
             pill.onClick = { [weak self] _ in self?.ctx.wm.focusWindow(id: w.id) }
             stack.addArrangedSubview(pill)
+            stack.setVisibilityPriority(.detachOnlyIfNecessary, for: pill)
         }
+
+        // An excluded space has no pill in SpacesWidget; name it here so the user still sees where they are.
+        if ctx.config.spacesShowExcludedWhenFocused && ctx.config.spacesExclude.contains(space.label) {
+            let pill = PillView(theme: theme, paddingH: theme.metrics.spacePaddingH)
+            pill.background = theme.roles.focusedBg
+            _ = pill.addLabel(space.label.isEmpty ? String(space.index) : space.label, color: theme.roles.focusedText)
+            stack.addArrangedSubview(pill)
+        }
+
+        let layout = PillView(theme: theme)
+        layout.background = theme.roles.layoutBadgeBg
+        _ = layout.addLabel(space.type, color: theme.roles.layoutBadgeText)
+        stack.addArrangedSubview(layout)
+
         stack.isHidden = false
     }
 }

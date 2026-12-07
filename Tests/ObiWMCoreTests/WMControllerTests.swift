@@ -79,6 +79,23 @@ final class WMControllerTests: XCTestCase {
         h.checkInvariants()
     }
 
+    func testBackgroundFocusEventBeforeCreatedEventDoesNotStealFocus() {
+        let world = FakeWorld()
+        let h = Harness(world: world)
+        XCTAssertNil(h.wm.focusedWindowID)
+
+        // A background app (e.g. Safari created via AppleScript without `activate`) emits
+        // AXFocusedWindowChanged before AXWindowCreated while the system has no focused window.
+        let wid = world.addExistingWindow(pid: 2, app: "Safari", space: 10)
+        world.focused = nil
+        h.wm.windowFocused(id: wid)
+        h.wm.windowCreated(id: wid)
+
+        XCTAssertNil(h.wm.focusedWindowID, "background app must not steal model focus via lostFocus")
+        XCTAssertNil(h.border.lastTargetWindowID, "no focus border on an unfocused background window")
+        h.checkInvariants()
+    }
+
     func testOneShotRuleAppliesToAppLaunchNotToNewWindowsOfARunningApp() {
         // Regression: cmd-n in an already running Ghostty sent the new window to sT because
         // the one-shot "Ghostty starts on sT" rule fired on the first window after obi started.

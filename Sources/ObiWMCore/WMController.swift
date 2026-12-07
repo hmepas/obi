@@ -362,17 +362,19 @@ public final class WMController {
         if let t = tracked[id], !t.isAXDescribed, let sw = backend.windowInfo(id: id) {
             updateTracked(sw, source: "ax_focused")
         }
+        let system = backend.focusedWindowID()
         if let t = tracked[id] {
-            let system = backend.focusedWindowID()
             if t.spaceID != nil, system == id {
                 ev("window_focused wid=\(w(id))")
                 setFocused(id, reason: "ax_focus_event")
             } else {
                 ev("window_focused wid=\(w(id)) ignored (system focus=\(w(system)), presence=\(describe(t.presence)))")
             }
-        } else {
+        } else if system == id {
             ev("window_focused wid=\(id) not tracked yet, remembered")
             lostFocusWindowID = id
+        } else {
+            ev("window_focused wid=\(id) not tracked yet, ignored (system focus=\(w(system)))")
         }
         // Focusing a window on another display is how display focus usually lands.
         if case .focusingDisplay = switchState { advanceSpaceSwitch() }
@@ -1320,9 +1322,7 @@ public final class WMController {
                 logInfo("rule: wid=\(sw.id) app=\"\(w.app)\" deferred [off-space, origin=\(origin)]")
             }
         }
-        if lostFocusWindowID == sw.id {
-            setFocused(sw.id, reason: "lost_focus")
-        }
+        recoverLostFocus(for: sw.id)
     }
 
     private func applyRulesToNewWindow(_ id: Int, origin: WindowOrigin) {
@@ -1455,9 +1455,7 @@ public final class WMController {
             if let origin = pendingRules.removeValue(forKey: id) {
                 applyRulesToNewWindow(id, origin: origin)
             }
-            if lostFocusWindowID == id {
-                setFocused(id, reason: "lost_focus")
-            }
+            recoverLostFocus(for: id)
         } else if handoffFocus, old.spaceID != nil, normalized.spaceID == nil, focusedWindowID == id {
             refreshFocusFromSystem()
             // If the system focused an untracked window, `refreshFocusFromSystem` only saved
@@ -1518,6 +1516,16 @@ public final class WMController {
         recentWindowID = prev
         focusedWindowID = nil
         invalidate()
+    }
+
+    private func recoverLostFocus(for id: Int) {
+        guard lostFocusWindowID == id, tracked[id]?.spaceID != nil else { return }
+        if backend.focusedWindowID() == id {
+            setFocused(id, reason: "lost_focus")
+        } else {
+            logInfo("focus: dropped stale lostFocus wid=\(id)")
+            lostFocusWindowID = nil
+        }
     }
 
     private func setFocused(_ id: Int, reason: String = "") {

@@ -5,7 +5,7 @@ private struct WireRequest: Codable {
     let args: [String]
 }
 
-private enum SocketIO {
+enum SocketIO {
     static func writeAll(fd: Int32, data: Data) -> Bool {
         var sent = 0
         return data.withUnsafeBytes { raw in

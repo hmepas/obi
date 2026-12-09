@@ -87,6 +87,12 @@ hidpi = true
 hide_in_fullscreen = true
 blacklist = ["Raycast", "BetterTouchTool"]
 
+# Karabiner-Elements 16+ `send_user_command`: payload ["space", "--focus", "label:C"] etc.,
+# endpoint "/tmp/obi-karabiner_<your user>.socket".
+# Off here so a dev instance built from this file does not take the socket from the main obi.
+# [karabiner]
+# enabled = true
+
 # =====================================================================
 # Always floating (manage = false)
 # =====================================================================

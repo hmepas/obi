@@ -256,6 +256,23 @@ public struct BordersConfig: Equatable, Sendable {
     }
 }
 
+/// `[karabiner]`: receives Karabiner-Elements `send_user_command` payloads.
+public struct KarabinerConfig: Equatable, Sendable {
+    public var enabled: Bool
+    public var socketPath: String
+
+    /// obi's own path, not Karabiner's default `user_command_receiver.sock`, so that one stays free
+    /// for other receivers; Karabiner rules name it in `endpoint`.
+    public static func defaultSocketPath(user: String = NSUserName()) -> String {
+        "/tmp/obi-karabiner_\(user).socket"
+    }
+
+    public init(enabled: Bool = false, socketPath: String = KarabinerConfig.defaultSocketPath()) {
+        self.enabled = enabled
+        self.socketPath = socketPath
+    }
+}
+
 /// Parsed `~/.config/obi/config.toml` plus CLI overrides.
 public struct Config: Equatable, Sendable {
     public static let defaultPath = "~/.config/obi/config.toml"
@@ -461,6 +478,15 @@ public struct Config: Equatable, Sendable {
             hidpi: s.bool("hidpi", true),
             hideInFullscreen: s.bool("hide_in_fullscreen", true),
             blacklist: Set(s.strings("blacklist", []).map { $0.lowercased() })
+        )
+    }
+
+    public var karabiner: KarabinerConfig {
+        let s = section("karabiner")
+        return KarabinerConfig(
+            enabled: s.bool("enabled", false),
+            socketPath: s.optionalString("socket_path").map { ($0 as NSString).expandingTildeInPath }
+                ?? KarabinerConfig.defaultSocketPath()
         )
     }
 

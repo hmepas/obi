@@ -210,6 +210,10 @@ apps_exclude = ["Wispr Flow"]
 
 [widgets.cpu]
 threshold = 50
+
+[karabiner]                         # Karabiner-Elements send_user_command, see below
+enabled = false
+# socket_path = "/tmp/obi-karabiner_$USER.socket"
 ```
 
 The mode badge reads `{"mode": "app_launch", "color": "red"}` from `mode_file`; Hammerspoon or
@@ -229,6 +233,31 @@ obi install | uninstall                manage the launchd agent
 ```
 
 Everything goes over a Unix socket (`/tmp/obi-wm_$USER.socket`); obi listens on no TCP port.
+
+### Karabiner-Elements
+
+With `[karabiner] enabled = true` obi also takes commands from Karabiner-Elements 16+
+[`send_user_command`](https://karabiner-elements.pqrs.org/docs/json/complex-modifications-manipulator-definition/to/send-user-command/),
+without starting a process per key press. The payload is the `obi -m` arguments as a JSON array,
+`endpoint` is obi's socket (a literal path, Karabiner does not expand `$USER` or `~`):
+
+```json
+{
+  "type": "basic",
+  "from": { "key_code": "c", "modifiers": { "mandatory": ["left_option"] } },
+  "to": [{ "send_user_command": {
+    "endpoint": "/tmp/obi-karabiner_<your user>.socket",
+    "payload": ["space", "--focus", "label:C"]
+  } }]
+}
+```
+
+obi listens on its own socket, not on Karabiner's default `user_command_receiver.sock`, which
+stays free for other receivers; `socket_path` in `[karabiner]` moves it. If another receiver
+already listens on the path, obi logs an error and leaves it alone. Karabiner
+gets no reply: failed commands and malformed payloads go to the log. `obi reload` applies
+changes to `[karabiner]`, binds the socket again if its file was removed, and exits with an
+error if obi cannot listen.
 
 Supported `yabai -m` subset: `space --focus|--label|--layout|--rotate`, `display --focus`,
 `window --focus|--warp|--swap|--move|--resize|--space|--display|--toggle float|split|zoom-fullscreen|native-fullscreen|--close`

@@ -31,6 +31,8 @@ final class Runtime {
     private var wmController: WMController?
     private var commandDispatcher: CommandDispatcher?
     private var wmSocketServer: WMSocketServer?
+    private var karabinerReceiver: KarabinerCommandReceiver?
+    private let karabinerQueue = DispatchQueue(label: "obi.karabiner", qos: .userInteractive)
     private var eventMonitor: MacOSEventMonitor?
     private var wmSnapshotUnsub: (() -> Void)?
     private var axPollTimer: Timer?
@@ -64,6 +66,7 @@ final class Runtime {
         }
 
         startSocketServer()
+        applyKarabinerConfig()
         installSighup()
         rebuild()
     }
@@ -170,7 +173,9 @@ final class Runtime {
 
     private var barReserve: CGFloat { theme.metrics.barHeight + CGFloat(config.offset) }
 
-    func reload() {
+    /// Returns an error message when the new config could not be applied completely.
+    @discardableResult
+    func reload() -> String? {
         var fresh = Config.load(path: options.configPath, log: log)
         fresh.offset = options.offset
         config = fresh
@@ -184,7 +189,9 @@ final class Runtime {
                 wm.reloadConfig(wm: wmCfg, borders: borders)
             }
         }
+        let karabinerError = applyKarabinerConfig()
         rebuild()
+        return karabinerError
     }
 
     func setTheme(_ name: String) -> Bool {
@@ -210,7 +217,54 @@ final class Runtime {
         wmSocketServer = server
     }
 
-    /// Runs on the socket handler queue. `obi reload` / `obi theme` are app commands and run
+    // MARK: - Karabiner-Elements `send_user_command`
+
+    /// Starts, moves or stops the receiver so it matches `[karabiner]`; on reload it also rebinds
+    /// a socket file that was removed. A move keeps the old receiver until the new one listens.
+    /// Runs on main. Returns the error when the receiver could not listen.
+    @discardableResult
+    private func applyKarabinerConfig() -> String? {
+        let cfg = config.karabiner
+        guard cfg.enabled else {
+            stopKarabinerReceiver()
+            return nil
+        }
+        let path = cfg.socketPath
+        if let current = karabinerReceiver, current.path == path, current.ownsSocketFile {
+            return nil
+        }
+
+        let receiver = KarabinerCommandReceiver(path: path, queue: karabinerQueue, handler: { [weak self] args in
+            guard let self else { return }
+            let response = self.handleCommand(args)
+            if response.exitCode != 0 {
+                let reason = response.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.log.error("karabiner: '\(args.joined(separator: " "))' failed (\(response.exitCode)): \(reason)")
+            }
+        }, onError: { [weak self] message in
+            self?.log.error(message)
+        })
+        do {
+            try receiver.start()
+            stopKarabinerReceiver()
+            karabinerReceiver = receiver
+            log.info("karabiner: listening on \(path)")
+            return nil
+        } catch {
+            let message = "karabiner: failed to listen on \(path): \(error.localizedDescription)"
+            log.error(message)
+            return message
+        }
+    }
+
+    private func stopKarabinerReceiver() {
+        guard let old = karabinerReceiver else { return }
+        old.stop()
+        karabinerReceiver = nil
+        log.info("karabiner: stopped listening on \(old.path)")
+    }
+
+    /// Runs on the socket handler queue or the Karabiner queue, never on main. `obi reload` / `obi theme` are app commands and run
     /// on main; everything else is a `yabai -m`-style command and runs on the WM thread.
     private func handleCommand(_ args: [String]) -> CommandResponse {
         if args.first == "obi" {
@@ -226,7 +280,9 @@ final class Runtime {
         switch args.dropFirst().first {
         case "reload":
             log.info("reload requested over socket")
-            reload()
+            if let error = reload() {
+                return .fail(error + "\n")
+            }
             return .ok()
         case "theme":
             guard args.count >= 3 else { return .fail("usage: obi theme <name>") }

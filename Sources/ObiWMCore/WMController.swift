@@ -918,7 +918,10 @@ public final class WMController {
     @discardableResult
     public func focusWindow(_ target: WindowFocusTarget) -> Bool {
         guard let destID = resolveFocusTarget(target), let dest = tracked[destID],
-              let destSpace = dest.spaceID else { return false }
+              let destSpace = dest.spaceID else {
+            commit() // next/prev may have tracked windows it found on the space
+            return false
+        }
         let ok: Bool
         if topology.isVisible(spaceID: destSpace) {
             ok = focusWindowNow(destID)
@@ -960,8 +963,11 @@ public final class WMController {
         case .next, .prev:
             guard let sid = focusedSpaceID else { return nil }
             // Single WindowServer space query catches ordered-out windows that returned to this
-            // space without delivering SLS 815 / AX (skips minimized windows, which SLS 0x7 lists).
-            for id in backend.windowIDs(onSpace: sid) where tracked[id]?.presence.isOrderedOut == true {
+            // space without delivering SLS 815 / AX (skips minimized windows, which SLS 0x7 lists),
+            // and windows of apps we do not observe (accessory apps) that appeared on it.
+            let onSpace = backend.windowIDs(onSpace: sid)
+            discoverUntracked(onSpace)
+            for id in onSpace where tracked[id]?.presence.isOrderedOut == true {
                 recheckPresence(id: id, source: "focus_cycle")
             }
             let exclude = wmConfig.focusCycleExclude
@@ -1366,24 +1372,29 @@ public final class WMController {
         invalidate()
     }
 
+    /// Tracks windows WindowServer lists that we never saw created.
+    private func discoverUntracked(_ ids: [Int]) {
+        let now = clock.nowSeconds()
+        for id in ids where tracked[id] == nil && (ignoredWindowIDs[id] ?? -1) < now {
+            if let sw = backend.windowInfo(id: id) {
+                if let sid = sw.presence.spaceID, topology.space(id: sid) == nil {
+                    ignoredWindowIDs[id] = now + 10
+                } else {
+                    track(sw, origin: .discovered)
+                }
+            } else {
+                ignoredWindowIDs[id] = now + 10 // not an app window (or not yet); ask again later
+            }
+        }
+    }
+
     /// Checks the visible spaces against WindowServer: picks up windows we never saw created
     /// and windows that changed space behind our back (Mission Control drag and drop).
     private func validateVisibleSpaces() {
         for sp in topology.spaces where sp.isCurrent {
             let ids = backend.windowIDs(onSpace: sp.id)
             let present = Set(ids)
-            let now = clock.nowSeconds()
-            for id in ids where tracked[id] == nil && (ignoredWindowIDs[id] ?? -1) < now {
-                if let sw = backend.windowInfo(id: id) {
-                    if let sid = sw.presence.spaceID, topology.space(id: sid) == nil {
-                        ignoredWindowIDs[id] = now + 10
-                    } else {
-                        track(sw, origin: .discovered)
-                    }
-                } else {
-                    ignoredWindowIDs[id] = now + 10 // not an app window (or not yet); ask again later
-                }
-            }
+            discoverUntracked(ids)
             // Windows we could not describe through AX (hidden space, app not answering).
             for w in Array(tracked.values) where w.spaceID == sp.id && (!w.isAXDescribed || !w.canMove) {
                 if let sw = backend.windowInfo(id: w.id) { updateTracked(sw, source: "validate") }
@@ -1432,7 +1443,7 @@ public final class WMController {
         if let sid = w.spaceID { dirtySpaces.insert(sid) }
         invalidate()
         if !w.isStandard && loggedSkips.insert(sw.id).inserted {
-            logInfo("tree-skip wid=\(sw.id) app=\"\(sw.app)\" title=\"\(sw.title.prefix(40))\" role=\(sw.role) subrole=\(sw.subrole) layer=\(sw.layer) root=\(sw.isRoot) sticky=\(sw.isSticky) move=\(sw.canMove) resize=\(sw.canResize) frame=\(fmt(sw.frame))")
+            logInfo("tree-skip wid=\(sw.id) app=\"\(sw.app)\" title=\"\(sw.title.prefix(40))\" role=\(sw.role) subrole=\(sw.subrole) layer=\(sw.layer) accessory=\(sw.fromAccessoryApp) root=\(sw.isRoot) sticky=\(sw.isSticky) move=\(sw.canMove) resize=\(sw.canResize) frame=\(fmt(sw.frame))")
         }
         if origin != .bootstrap {
             if w.spaceID != nil {

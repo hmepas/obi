@@ -58,6 +58,41 @@ final class WMControllerTests: XCTestCase {
         h.checkInvariants()
     }
 
+    func testAccessoryAppWindowFloatsAndJoinsFocusCycle() {
+        let world = FakeWorld()
+        let term = world.addExistingWindow(pid: 1, app: "Ghostty", space: 10)
+        let h = Harness(world: world, config: config(layout: .bsp))
+        let dialog = world.openWindow(pid: 2, app: "OpenRamble", frame: Frame(x: 100, y: 100, w: 600, h: 600))
+        world.windows[dialog]?.fromAccessoryApp = true
+        h.pump()
+        XCTAssertEqual(h.wm.window(id: dialog)?.isFloating, true)
+        XCTAssertFalse(world.calls.setFrame.contains { $0.id == dialog })
+        XCTAssertTrue(h.wm.focusWindow(.next))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, term)
+        XCTAssertTrue(h.wm.focusWindow(.next))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, dialog)
+        h.checkInvariants()
+    }
+
+    func testFocusCyclePicksUpWindowThatCameWithoutEvents() {
+        let world = FakeWorld()
+        let term = world.addExistingWindow(pid: 1, app: "Ghostty", space: 10)
+        let h = Harness(world: world, config: config(layout: .bsp))
+        let dialog = world.addExistingWindow(pid: 2, app: "OpenRamble", space: 10, subrole: "AXDialog")
+        world.windows[dialog]?.fromAccessoryApp = true
+        XCTAssertNil(h.wm.window(id: dialog))
+        world.userFocus(term)
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, term)
+        XCTAssertTrue(h.wm.focusWindow(.next))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, dialog)
+        XCTAssertEqual(h.wm.window(id: dialog)?.isFloating, true)
+        h.checkInvariants()
+    }
+
     func testUnmanagedWindowNeverReflowsTiledWindows() {
         let world = FakeWorld()
         let term = world.addExistingWindow(pid: 1, app: "Ghostty", space: 10)

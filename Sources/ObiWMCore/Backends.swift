@@ -114,6 +114,9 @@ public struct SystemWindow: Equatable, Sendable {
     /// False when AX could not describe the window (no handle, app not answering): role,
     /// subrole and the move/resize flags are then guesses and must not replace known values.
     public var isAXDescribed: Bool
+    /// Owned by an app without a Dock icon (`.accessory`: menu bar apps, updaters). Such
+    /// windows are tracked for focus but never tiled.
+    public var fromAccessoryApp: Bool
 
     public init(
         id: Int,
@@ -132,7 +135,8 @@ public struct SystemWindow: Equatable, Sendable {
         isSticky: Bool = false,
         canMove: Bool = true,
         canResize: Bool = true,
-        isAXDescribed: Bool = true
+        isAXDescribed: Bool = true,
+        fromAccessoryApp: Bool = false
     ) {
         self.id = id
         self.pid = pid
@@ -151,6 +155,7 @@ public struct SystemWindow: Equatable, Sendable {
         self.canMove = canMove
         self.canResize = canResize
         self.isAXDescribed = isAXDescribed
+        self.fromAccessoryApp = fromAccessoryApp
     }
 }
 
@@ -186,7 +191,8 @@ public protocol SystemBackend: MissionControlBackend {
     func activeSpaceID() -> Int?
 
     // Windows.
-    /// Every window of every regular application on every space. Expensive.
+    /// Every window of every regular application on every space, plus the qualifying windows of
+    /// accessory apps that have windows on a space. Expensive.
     /// `resolveHidden`: also search AX handles of windows on hidden spaces (slow; worth it at
     /// start, not after wake when AX may not answer yet).
     func listAllWindows(resolveHidden: Bool) -> [SystemWindow]

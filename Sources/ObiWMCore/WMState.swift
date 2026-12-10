@@ -40,6 +40,7 @@ struct TrackedWindow: Equatable {
     var canResize: Bool
     var isNativeFullscreen: Bool
     var isAXDescribed: Bool
+    var fromAccessoryApp: Bool
     var manage: ManageOverride
     /// Clock time the window entered the model; title rules re-run only shortly after it.
     var trackedAt: Double
@@ -65,6 +66,7 @@ struct TrackedWindow: Equatable {
         canResize = sw.canResize
         isNativeFullscreen = sw.isNativeFullscreen
         isAXDescribed = sw.isAXDescribed
+        fromAccessoryApp = sw.fromAccessoryApp
         self.manage = manage
         trackedAt = now
     }
@@ -92,6 +94,7 @@ struct TrackedWindow: Equatable {
         let isUndersized = frame.w <= 500 || frame.h <= 500
         let isTiny = frame.w < 10 || frame.h < 10
         return isRoot
+            && !fromAccessoryApp
             && role == "AXWindow"
             && subrole == "AXStandardWindow"
             && layer == "normal"

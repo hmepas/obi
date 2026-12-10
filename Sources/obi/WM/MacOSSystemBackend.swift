@@ -137,9 +137,37 @@ final class MacOSSystemBackend: SystemBackend {
         return "unknown"
     }
 
-    private func regularApp(_ pid: pid_t) -> NSRunningApplication? {
-        guard pid != ownPID, let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular else { return nil }
+    /// macOS's own accessory processes: desktop, Dock, menu bar, system UI, web content.
+    private static let systemAccessoryBundlePrefixes = [
+        "com.apple.dock", "com.apple.WindowManager", "com.apple.loginwindow", "com.apple.systemuiserver",
+        "com.apple.controlcenter", "com.apple.notificationcenterui", "com.apple.wallpaper", "com.apple.Spotlight",
+        "com.apple.TextInputMenuAgent", "com.apple.TextInputSwitcher", "com.apple.MenuBarAgent", "com.apple.WebKit.",
+    ]
+
+    /// Apps whose windows obi tracks: regular apps, and accessory apps (no Dock icon) so their
+    /// windows and dialogs can be focused, though never tiled.
+    static func ownsTrackedWindows(_ app: NSRunningApplication) -> Bool {
+        switch app.activationPolicy {
+        case .regular:
+            return true
+        case .accessory:
+            let bid = app.bundleIdentifier ?? ""
+            return !systemAccessoryBundlePrefixes.contains { bid.hasPrefix($0) }
+        default:
+            return false
+        }
+    }
+
+    private func trackedApp(_ pid: pid_t) -> NSRunningApplication? {
+        guard pid != ownPID, let app = NSRunningApplication(processIdentifier: pid), Self.ownsTrackedWindows(app) else { return nil }
         return app
+    }
+
+    /// Accessory apps keep helper windows (strips, offscreen canvases) at the normal level too:
+    /// only top-level standard windows and dialogs that AX describes count.
+    private static func isAccessoryAppWindow(_ sw: SystemWindow) -> Bool {
+        sw.isAXDescribed && sw.isRoot && sw.role == "AXWindow" && sw.layer == "normal"
+            && (sw.subrole == "AXStandardWindow" || sw.subrole == "AXDialog")
     }
 
     private func appElement(_ pid: pid_t) -> AXUIElement {
@@ -152,7 +180,7 @@ final class MacOSSystemBackend: SystemBackend {
     func listAllWindows(resolveHidden: Bool) -> [SystemWindow] {
         let (spaceIDs, fullscreen, visible) = allSpaceIDs()
         var apps: [pid_t: NSRunningApplication] = [:]
-        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && app.processIdentifier != ownPID {
+        for app in NSWorkspace.shared.runningApplications where Self.ownsTrackedWindows(app) && app.processIdentifier != ownPID {
             apps[app.processIdentifier] = app
         }
         var byPID: [pid_t: [SkyLightBridge.SLSWindowInfo]] = [:]
@@ -160,7 +188,8 @@ final class MacOSSystemBackend: SystemBackend {
             if let pid = sls.windowOwnerPID(info.wid), apps[pid] != nil { byPID[pid, default: []].append(info) }
         }
         var out: [SystemWindow] = []
-        for (pid, app) in apps {
+        // Most accessory processes have no window on any space: do not ask them over AX.
+        for (pid, app) in apps where app.activationPolicy == .regular || byPID[pid] != nil {
             out += windows(of: pid, app: app, slsInfos: byPID[pid] ?? [], fullscreen: fullscreen, visible: visible,
                            resolveHidden: resolveHidden)
         }
@@ -168,7 +197,7 @@ final class MacOSSystemBackend: SystemBackend {
     }
 
     func listWindows(pid: Int32) -> [SystemWindow] {
-        guard let app = regularApp(pid) else { return [] }
+        guard let app = trackedApp(pid) else { return [] }
         let (spaceIDs, fullscreen, visible) = allSpaceIDs()
         let infos = sls.copyAllSpaceWindows(spaceIDs: spaceIDs, knownWIDs: Set(elements.keys.map { UInt32($0) }))
             .filter { sls.windowOwnerPID($0.wid) == pid }
@@ -210,7 +239,7 @@ final class MacOSSystemBackend: SystemBackend {
     func windowInfo(id: Int) -> SystemWindow? {
         guard id > 0 else { return nil }
         let wid = UInt32(id)
-        guard let pid = elementPID[id] ?? sls.windowOwnerPID(wid), let app = regularApp(pid) else { return nil }
+        guard let pid = elementPID[id] ?? sls.windowOwnerPID(wid), let app = trackedApp(pid) else { return nil }
         guard sls.getWindowBounds(wid) != nil else { return nil } // gone
         let fullscreen = allSpaceIDs().fullscreen
         if let el = element(for: id, pid: pid) {
@@ -346,6 +375,8 @@ final class MacOSSystemBackend: SystemBackend {
     /// Bounded: stops when all wanted windows are found, when the app stops answering,
     /// or after 2 seconds.
     private func resolveByRemoteToken(pid: pid_t, wanted: [Int]) {
+        // Accessory windows on hidden spaces are picked up once their space is visible.
+        guard NSRunningApplication(processIdentifier: pid)?.activationPolicy == .regular else { return }
         var remaining = Set(wanted)
         let started = Date()
         var probed: UInt64 = 0
@@ -406,7 +437,7 @@ final class MacOSSystemBackend: SystemBackend {
         } else {
             frame = Frame(x: 0, y: 0, w: 0, h: 0)
         }
-        return SystemWindow(
+        let sw = SystemWindow(
             id: wid,
             pid: pid,
             app: app.localizedName ?? "",
@@ -422,13 +453,21 @@ final class MacOSSystemBackend: SystemBackend {
             isRoot: isRoot,
             isSticky: spaces.count > 1,
             canMove: axIsSettable(el, kAXPositionAttribute),
-            canResize: axIsSettable(el, kAXSizeAttribute)
+            canResize: axIsSettable(el, kAXSizeAttribute),
+            fromAccessoryApp: app.activationPolicy == .accessory
         )
+        if sw.fromAccessoryApp && !Self.isAccessoryAppWindow(sw) {
+            forget(windowID: wid) // never tracked, so no destroy event would clear it
+            return nil
+        }
+        return sw
     }
 
     /// A window we have no AX handle for: listed, but never tiled (it cannot be moved).
     private func describeWithoutAX(info: SkyLightBridge.SLSWindowInfo, pid: pid_t, app: NSRunningApplication,
                                    fullscreen: Set<Int>) -> SystemWindow? {
+        // Without AX an accessory app's window cannot be told from its helper windows.
+        guard app.activationPolicy == .regular else { return nil }
         let spaces = sls.copySpacesForWindow(info.wid)
         let assignedSpace = spaces.first.flatMap { $0 != 0 ? Int($0) : nil }
         let presence: SystemWindowPresence

@@ -13,6 +13,9 @@ final class MacOSEventMonitor {
     private let wmThread: WMThread
     private let log: Log
     private var observers: [pid_t: AXObserver] = [:]
+    /// Apps observed only once one of their windows is tracked (accessory apps): one attempt
+    /// per process, so an app that refuses AX is not retried on every model change.
+    private var lazyObserverTried: Set<pid_t> = []
     /// Per-window destroy subscriptions: AX reports a dead element, so keep it to match.
     private var observedWindows: [Int: (pid: pid_t, element: AXUIElement)] = [:]
     private var slsSubscribed: Set<UInt32> = []
@@ -89,8 +92,9 @@ final class MacOSEventMonitor {
             guard let self, let app else { return }
             let pid = app.processIdentifier
             // Apps that become regular after launch (CLI tools opening windows, some Electron
-            // and Java apps) never had an observer: pick them up now, as yabai does.
-            if self.observers[pid] == nil, app.activationPolicy == .regular {
+            // and Java apps) never had an observer: pick them up now, as yabai does. Accessory
+            // apps activate when they show a window (updaters, settings).
+            if self.observers[pid] == nil, MacOSSystemBackend.ownsTrackedWindows(app) {
                 self.attachObserver(pid: pid, attempt: 0) { [weak self] in self?.controller.applicationLaunched(pid: pid) }
             }
             self.controller.applicationActivated(pid: pid)
@@ -153,12 +157,17 @@ final class MacOSEventMonitor {
 
     private func detachObserver(pid: pid_t) {
         observedWindows = observedWindows.filter { $0.value.pid != pid }
+        lazyObserverTried.remove(pid)
         guard let obs = observers.removeValue(forKey: pid) else { return }
         CFRunLoopRemoveSource(wmThread.cfRunLoop, AXObserverGetRunLoopSource(obs), .defaultMode)
     }
 
     /// Keeps per-window notifications (AX destroyed and SkyLight 804/815/816) in step with the model.
     private func syncWindowSubscriptions(_ windows: [TrackedWindowRef]) {
+        // Accessory apps get no observer at start or launch; observe them once they own a tracked window.
+        for pid in Set(windows.map(\.pid)) where observers[pid] == nil && lazyObserverTried.insert(pid).inserted {
+            attachObserver(pid: pid, attempt: 0, onReady: nil)
+        }
         let ids = Set(windows.map(\.id))
         let sls = Set(ids.filter { $0 > 0 }.map { UInt32($0) })
         if sls != slsSubscribed {

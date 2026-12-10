@@ -1593,4 +1593,327 @@ final class WMControllerTests: XCTestCase {
         XCTAssertEqual(decoded.first { $0.id == a }?.isVisible, true)
         XCTAssertEqual(decoded.first { $0.id == b }?.isVisible, false)
     }
+
+    // MARK: - Combined commands
+
+    func testFocusOrDisplayWithStackedDisplaysCrossesOnlyNorthAndSouth() {
+        // D2 sits above D1 with its centre further left: the loose test calls it west of D1.
+        let world = FakeWorld(
+            displays: [
+                SystemDisplay(id: 1, uuid: "D1", frame: Frame(x: 0, y: 0, w: 1440, h: 900)),
+                SystemDisplay(id: 2, uuid: "D2", frame: Frame(x: -500, y: -1080, w: 1920, h: 1080)),
+            ],
+            spacesPerDisplay: [1, 1]
+        )
+        let a = world.addExistingWindow(pid: 1, app: "A", space: 10)
+        let b = world.addExistingWindow(pid: 2, app: "B", space: 20)
+        world.focused = a
+        let h = Harness(world: world, config: config(layout: .bsp))
+        XCTAssertEqual(h.wm.resolveDisplay(.direction(.west))?.index, 2, "display --focus keeps the loose test")
+
+        XCTAssertFalse(h.wm.focusWindowOrDisplay(.west))
+        XCTAssertFalse(h.wm.focusWindowOrDisplay(.east))
+        XCTAssertFalse(h.wm.focusWindowOrDisplay(.south))
+        XCTAssertTrue(h.wm.focusWindowOrDisplay(.north))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, b)
+        XCTAssertEqual(h.wm.resolveDisplay(.focused)?.index, 2)
+
+        XCTAssertFalse(h.wm.focusWindowOrDisplay(.east))
+        XCTAssertFalse(h.wm.focusWindowOrDisplay(.west))
+        XCTAssertFalse(h.wm.focusWindowOrDisplay(.north))
+        XCTAssertTrue(h.wm.focusWindowOrDisplay(.south))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, a)
+        h.checkInvariants()
+    }
+
+    func testFocusOrDisplayPrefersAWindowThenTheDisplayBeside() {
+        let world = FakeWorld(
+            displays: [
+                SystemDisplay(id: 1, uuid: "D1", frame: Frame(x: 0, y: 0, w: 1440, h: 900)),
+                SystemDisplay(id: 2, uuid: "D2", frame: Frame(x: 1440, y: 0, w: 1920, h: 1080)),
+            ],
+            spacesPerDisplay: [1, 1]
+        )
+        let a = world.addExistingWindow(pid: 1, app: "A", space: 10)
+        let b = world.addExistingWindow(pid: 2, app: "B", space: 10)
+        let c = world.addExistingWindow(pid: 3, app: "C", space: 20)
+        world.focused = a
+        let h = Harness(world: world, config: config(layout: .bsp))
+
+        XCTAssertTrue(h.wm.focusWindowOrDisplay(.east))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, b, "a window in that direction wins")
+        XCTAssertTrue(h.wm.focusWindowOrDisplay(.east))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, c)
+        XCTAssertFalse(h.wm.focusWindowOrDisplay(.east))
+        XCTAssertFalse(h.wm.focusWindowOrDisplay(.north))
+        XCTAssertTrue(h.wm.focusWindowOrDisplay(.west))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, b)
+        h.checkInvariants()
+    }
+
+    func testFocusOrDisplayDoesNotCrossWhenTheWindowInThatDirectionFailsToFocus() {
+        let world = FakeWorld(
+            displays: [
+                SystemDisplay(id: 1, uuid: "D1", frame: Frame(x: 0, y: 0, w: 1440, h: 900)),
+                SystemDisplay(id: 2, uuid: "D2", frame: Frame(x: 1440, y: 0, w: 1920, h: 1080)),
+            ],
+            spacesPerDisplay: [1, 1]
+        )
+        let a = world.addExistingWindow(pid: 1, app: "A", space: 10)
+        let b = world.addExistingWindow(pid: 2, app: "B", space: 10)
+        world.addExistingWindow(pid: 3, app: "C", space: 20)
+        world.focused = a
+        let h = Harness(world: world, config: config(layout: .bsp))
+        world.failsFocus.insert(b)
+
+        XCTAssertFalse(h.wm.focusWindowOrDisplay(.east))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, a)
+        XCTAssertEqual(h.wm.resolveDisplay(.focused)?.index, 1)
+        XCTAssertEqual(world.calls.activateDisplay, [])
+        h.checkInvariants()
+    }
+
+    func testFocusOrDisplayFromAnEmptySpaceGoesToTheDisplay() {
+        let world = FakeWorld(
+            displays: [
+                SystemDisplay(id: 1, uuid: "D1", frame: Frame(x: 0, y: 0, w: 1440, h: 900)),
+                SystemDisplay(id: 2, uuid: "D2", frame: Frame(x: 1440, y: 0, w: 1920, h: 1080)),
+            ],
+            spacesPerDisplay: [1, 1]
+        )
+        let c = world.addExistingWindow(pid: 3, app: "C", space: 20)
+        let h = Harness(world: world, config: config(layout: .bsp))
+        XCTAssertNil(h.wm.focusedWindowID)
+        XCTAssertFalse(h.wm.focusWindowOrDisplay(.west))
+        XCTAssertTrue(h.wm.focusWindowOrDisplay(.east))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, c)
+        h.checkInvariants()
+    }
+
+    func testMoveInDirectionSwapsInBSPAndNeverShiftsATiledWindow() {
+        let h = Harness(config: config(layout: .bsp))
+        let a = h.world.openWindow(pid: 1, app: "A")
+        h.pump()
+        let b = h.world.openWindow(pid: 2, app: "B")
+        h.pump()
+        let left = h.world.windows[a]!.frame
+        let right = h.world.windows[b]!.frame
+
+        XCTAssertTrue(h.wm.moveWindow(.focused, direction: .west, step: 100))
+        h.pump()
+        XCTAssertEqual(h.world.windows[b]?.frame, left)
+        XCTAssertEqual(h.world.windows[a]?.frame, right)
+
+        // At the edge there is no neighbour: no swap and no shift.
+        var calls = h.world.calls.setFrame.count
+        XCTAssertFalse(h.wm.moveWindow(.focused, direction: .west, step: 100))
+        h.pump()
+        h.advance(by: 1)
+        XCTAssertEqual(h.world.windows[b]?.frame, left)
+        XCTAssertEqual(h.world.calls.setFrame.count, calls)
+
+        XCTAssertTrue(h.wm.setSpaceLayout(.focused, layout: .stack))
+        h.pump()
+        let stacked = h.world.windows[b]!.frame
+        calls = h.world.calls.setFrame.count
+        XCTAssertFalse(h.wm.moveWindow(.focused, direction: .east, step: 100))
+        h.pump()
+        h.advance(by: 1)
+        XCTAssertEqual(h.world.windows[b]?.frame, stacked)
+        XCTAssertEqual(h.world.calls.setFrame.count, calls)
+        h.checkInvariants()
+    }
+
+    func testMoveInDirectionShiftsFloatingWindowsAndRefusesNativeFullscreen() {
+        let h = Harness(config: config(layout: .bsp))
+        let a = h.world.openWindow(pid: 1, app: "A")
+        h.pump()
+        let b = h.world.openWindow(pid: 2, app: "B")
+        h.pump()
+
+        XCTAssertTrue(h.wm.toggleWindow(.focused, kind: .float))
+        h.pump()
+        let f = h.world.windows[b]!.frame
+        XCTAssertTrue(h.wm.moveWindow(.focused, direction: .west, step: 100))
+        XCTAssertTrue(h.wm.moveWindow(.focused, direction: .south, step: 30))
+        h.pump()
+        h.advance(by: 1)
+        XCTAssertEqual(h.world.windows[b]?.frame, Frame(x: f.x - 100, y: f.y + 30, w: f.w, h: f.h))
+
+        XCTAssertTrue(h.wm.toggleWindow(.focused, kind: .float))
+        XCTAssertTrue(h.wm.toggleWindow(.focused, kind: .nativeFullscreen))
+        h.pump()
+        let calls = h.world.calls.setFrame.count
+        XCTAssertFalse(h.wm.moveWindow(.focused, direction: .east, step: 100))
+        XCTAssertEqual(h.world.calls.setFrame.count, calls)
+
+        // A float layout leaves every window floating.
+        XCTAssertTrue(h.wm.setSpaceLayout(.focused, layout: .float))
+        h.pump()
+        let g = h.world.windows[a]!.frame
+        XCTAssertTrue(h.wm.moveWindow(.id(a), direction: .north, step: 50))
+        h.pump()
+        XCTAssertEqual(h.world.windows[a]?.frame, Frame(x: g.x, y: g.y - 50, w: g.w, h: g.h))
+        h.checkInvariants()
+    }
+
+    func testRotateOrBSPSwitchesToBSPFirstThenRotates() {
+        let persistence = InMemoryStatePersistence()
+        let h = Harness(config: config(layout: .stack), persistence: persistence)
+        let a = h.world.openWindow(pid: 1, app: "A")
+        h.pump()
+        h.world.openWindow(pid: 2, app: "B")
+        h.pump()
+        let sid = h.wm.space(index: 1)!.id
+
+        XCTAssertTrue(h.wm.rotateSpaceOrSetBSP(.focused, degrees: 90))
+        h.pump()
+        XCTAssertEqual(h.wm.space(index: 1)?.type, "bsp")
+        XCTAssertEqual(persistence.state?.spaceLayouts[String(sid)], "bsp")
+        XCTAssertEqual(h.wm.window(id: a)?.splitType, "vertical", "switched to bsp without rotating")
+
+        XCTAssertTrue(h.wm.rotateSpaceOrSetBSP(.focused, degrees: 90))
+        h.pump()
+        XCTAssertEqual(h.wm.window(id: a)?.splitType, "horizontal")
+        h.checkInvariants()
+    }
+
+    func testFloatCenterFrameMaths() {
+        // 40 % of a wide area, 4:3.
+        assertFrame(WMController.floatCenterFrame(in: Frame(x: 0, y: 0, w: 3000, h: 2000)),
+                    Frame(x: 900, y: 550, w: 1200, h: 900))
+        // At least 1000 pt wide.
+        assertFrame(WMController.floatCenterFrame(in: Frame(x: 0, y: 0, w: 1440, h: 900)),
+                    Frame(x: 220, y: 75, w: 1000, h: 750))
+        // Never wider than 85 % of the area, centred in an area that does not start at 0.
+        assertFrame(WMController.floatCenterFrame(in: Frame(x: 100, y: 50, w: 1100, h: 1000)),
+                    Frame(x: 182.5, y: 199.375, w: 935, h: 701.25))
+        // Never taller than 85 % of the area, keeping 4:3.
+        assertFrame(WMController.floatCenterFrame(in: Frame(x: 0, y: 0, w: 1440, h: 800)),
+                    Frame(x: 720 - 1360.0 / 3, y: 60, w: 2720.0 / 3, h: 680))
+    }
+
+    func testFloatCenterFloatsAndCentresThenTilesAgain() {
+        let persistence = InMemoryStatePersistence()
+        let h = Harness(config: config(layout: .bsp, padding: 0), persistence: persistence)
+        let a = h.world.openWindow(pid: 1, app: "A")
+        h.pump()
+        let b = h.world.openWindow(pid: 2, app: "B")
+        h.pump()
+        XCTAssertEqual(h.wm.usableFrame(forDisplayIndex: 1), Frame(x: 0, y: 0, w: 1440, h: 900))
+
+        let centred = Frame(x: 220, y: 75, w: 1000, h: 750)
+        XCTAssertTrue(h.wm.toggleWindow(.focused, kind: .floatCenter))
+        h.pump()
+        XCTAssertEqual(h.world.windows[b]?.frame, centred)
+        XCTAssertEqual(h.wm.window(id: b)?.isFloating, true)
+        XCTAssertEqual(h.wm.viewWindowIDs(spaceID: h.world.activeSpace), [a])
+        XCTAssertEqual(persistence.state?.floatingWindows, [b])
+        h.advance(by: 1)
+        XCTAssertEqual(h.world.windows[b]?.frame, centred, "its frame echo is not taken for a drag")
+
+        XCTAssertTrue(h.wm.toggleWindow(.focused, kind: .floatCenter))
+        h.pump()
+        XCTAssertEqual(h.wm.window(id: b)?.isFloating, false)
+        XCTAssertEqual(Set(h.wm.viewWindowIDs(spaceID: h.world.activeSpace)), [a, b])
+        XCTAssertEqual(persistence.state?.floatingWindows, [])
+        XCTAssertNotEqual(h.world.windows[b]?.frame, centred)
+        h.checkInvariants()
+
+        h.world.userMinimize(b, true)
+        h.pump()
+        XCTAssertFalse(h.wm.toggleWindow(.id(b), kind: .floatCenter), "a window without a space cannot be centred")
+        h.checkInvariants()
+    }
+
+    func testFloatCenterOnAFloatLayoutSpaceOnlyCentresTheWindow() {
+        let persistence = InMemoryStatePersistence()
+        let h = Harness(config: config(layout: .bsp, padding: 0), persistence: persistence)
+        let a = h.world.openWindow(pid: 1, app: "A")
+        h.pump()
+        let b = h.world.openWindow(pid: 2, app: "B")
+        h.pump()
+        XCTAssertTrue(h.wm.setSpaceLayout(.focused, layout: .float))
+        h.pump()
+
+        let saves = persistence.saveCount
+        XCTAssertTrue(h.wm.toggleWindow(.focused, kind: .floatCenter))
+        h.pump()
+        XCTAssertEqual(h.world.windows[b]?.frame, Frame(x: 220, y: 75, w: 1000, h: 750))
+        XCTAssertEqual(persistence.saveCount, saves)
+        XCTAssertEqual(persistence.state?.floatingWindows, [])
+
+        XCTAssertTrue(h.wm.setSpaceLayout(.focused, layout: .bsp))
+        h.pump()
+        XCTAssertEqual(h.wm.window(id: b)?.isFloating, false, "no float override was written")
+        XCTAssertEqual(Set(h.wm.viewWindowIDs(spaceID: h.world.activeSpace)), [a, b])
+        h.checkInvariants()
+    }
+
+    func testFloatCenterOnAFloatLayoutSpaceKeepsAFloatOverride() {
+        let persistence = InMemoryStatePersistence()
+        let h = Harness(config: config(layout: .bsp, padding: 0), persistence: persistence)
+        let a = h.world.openWindow(pid: 1, app: "A")
+        h.pump()
+        let b = h.world.openWindow(pid: 2, app: "B")
+        h.pump()
+        XCTAssertTrue(h.wm.toggleWindow(.focused, kind: .float))
+        XCTAssertTrue(h.wm.setSpaceLayout(.focused, layout: .float))
+        h.pump()
+        XCTAssertEqual(persistence.state?.floatingWindows, [b])
+
+        let saves = persistence.saveCount
+        XCTAssertTrue(h.wm.toggleWindow(.focused, kind: .floatCenter))
+        h.pump()
+        XCTAssertEqual(h.world.windows[b]?.frame, Frame(x: 220, y: 75, w: 1000, h: 750))
+        XCTAssertEqual(persistence.saveCount, saves)
+
+        XCTAssertTrue(h.wm.setSpaceLayout(.focused, layout: .bsp))
+        h.pump()
+        XCTAssertEqual(h.wm.window(id: b)?.isFloating, true, "its own float override is kept")
+        XCTAssertEqual(persistence.state?.floatingWindows, [b])
+        XCTAssertEqual(h.wm.viewWindowIDs(spaceID: h.world.activeSpace), [a])
+        h.checkInvariants()
+    }
+
+    func testFloatCenterChangesNothingWhenTheFrameIsRefused() {
+        let persistence = InMemoryStatePersistence()
+        let h = Harness(config: config(layout: .bsp, padding: 0), persistence: persistence)
+        let a = h.world.openWindow(pid: 1, app: "A")
+        h.pump()
+        let b = h.world.openWindow(pid: 2, app: "B")
+        h.pump()
+        let tile = h.world.windows[b]!.frame
+
+        h.world.refusesFrame.insert(b)
+        let saves = persistence.saveCount
+        XCTAssertFalse(h.wm.toggleWindow(.focused, kind: .floatCenter))
+        h.pump()
+        XCTAssertEqual(h.wm.window(id: b)?.isFloating, false)
+        XCTAssertEqual(Set(h.wm.viewWindowIDs(spaceID: h.world.activeSpace)), [a, b])
+        XCTAssertEqual(persistence.saveCount, saves)
+        XCTAssertEqual(h.world.windows[b]?.frame, tile)
+
+        // A retry floats the window instead of tiling it back.
+        h.world.refusesFrame.remove(b)
+        XCTAssertTrue(h.wm.toggleWindow(.focused, kind: .floatCenter))
+        h.pump()
+        XCTAssertEqual(h.wm.window(id: b)?.isFloating, true)
+        XCTAssertEqual(h.world.windows[b]?.frame, Frame(x: 220, y: 75, w: 1000, h: 750))
+        h.checkInvariants()
+    }
+}
+
+private func assertFrame(_ actual: Frame, _ expected: Frame, file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertEqual(actual.x, expected.x, accuracy: 0.001, file: file, line: line)
+    XCTAssertEqual(actual.y, expected.y, accuracy: 0.001, file: file, line: line)
+    XCTAssertEqual(actual.w, expected.w, accuracy: 0.001, file: file, line: line)
+    XCTAssertEqual(actual.h, expected.h, accuracy: 0.001, file: file, line: line)
 }

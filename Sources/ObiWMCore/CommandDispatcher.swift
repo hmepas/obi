@@ -265,6 +265,14 @@ public final class CommandDispatcher {
                 guard controller.rotateSpace(selector, degrees: deg) else {
                     return .fail("could not rotate space")
                 }
+            case "--rotate-or-bsp":
+                guard idx < args.count, let deg = Int(args[idx]), [90, 180, 270].contains(deg) else {
+                    return .fail("space --rotate-or-bsp requires 90, 180, or 270")
+                }
+                idx += 1
+                guard controller.rotateSpaceOrSetBSP(selector, degrees: deg) else {
+                    return .fail("could not rotate space or set bsp layout")
+                }
             default:
                 return .fail("unsupported space command '\(cmd)'")
             }
@@ -338,6 +346,15 @@ public final class CommandDispatcher {
                     }
                 }
 
+            case "--focus-or-display":
+                guard idx < args.count, let dir = Direction(rawValue: args[idx]) else {
+                    return .fail("window --focus-or-display requires west, east, north, or south")
+                }
+                idx += 1
+                guard controller.focusWindowOrDisplay(dir) else {
+                    return .fail("nothing to focus \(dir.rawValue)")
+                }
+
             case "--warp":
                 guard idx < args.count, let dir = Direction(rawValue: args[idx]) else {
                     return .fail("window --warp requires west, east, north, or south")
@@ -357,8 +374,15 @@ public final class CommandDispatcher {
                 }
 
             case "--move":
+                if idx < args.count, let (dir, step) = parseDirectionalMove(args[idx]) {
+                    idx += 1
+                    guard controller.moveWindow(selector, direction: dir, step: step) else {
+                        return .fail("could not move window \(dir.rawValue)")
+                    }
+                    continue
+                }
                 guard idx < args.count, let spec = parseMoveSpec(args[idx]) else {
-                    return .fail("window --move requires rel:<dx>:<dy> or abs:<x>:<y>")
+                    return .fail("window --move requires rel:<dx>:<dy>, abs:<x>:<y> or <dir>[:<step>]")
                 }
                 idx += 1
                 guard controller.moveWindow(selector, spec: spec) else {
@@ -410,7 +434,7 @@ public final class CommandDispatcher {
 
             case "--toggle":
                 guard idx < args.count, let kind = WindowToggleKind(rawValue: args[idx]) else {
-                    return .fail("window --toggle supports float, split, zoom-fullscreen, native-fullscreen")
+                    return .fail("window --toggle supports float, float-center, split, zoom-fullscreen, native-fullscreen")
                 }
                 idx += 1
                 guard controller.toggleWindow(selector, kind: kind) else {
@@ -622,6 +646,14 @@ public final class CommandDispatcher {
         case "rel": return .rel(dx: a, dy: b)
         default: return nil
         }
+    }
+
+    private func parseDirectionalMove(_ raw: String) -> (Direction, Double)? {
+        let parts = raw.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count <= 2, let dir = Direction(rawValue: parts[0]) else { return nil }
+        guard parts.count == 2 else { return (dir, 100) }
+        guard let step = Double(parts[1]), step.isFinite, step > 0 else { return nil }
+        return (dir, step)
     }
 
     private func parseResizeSpec(_ raw: String) -> WindowResizeSpec? {

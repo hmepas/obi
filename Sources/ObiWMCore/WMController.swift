@@ -54,6 +54,7 @@ public enum WindowMoveSpec: Equatable, Sendable {
 
 public enum WindowToggleKind: String, Equatable, Sendable {
     case float
+    case floatCenter = "float-center"
     case split
     case zoomFullscreen = "zoom-fullscreen"
     case nativeFullscreen = "native-fullscreen"
@@ -761,6 +762,40 @@ public final class WMController {
         return best
     }
 
+    /// Owner's decision: unlike `displayNeighbor`, a display counts only when it lies entirely
+    /// beyond the source's edge. With one display above the other, the loose test also calls the
+    /// upper one "west" of the lower when its centre is further left; west/east must cross only
+    /// to a display that really is on that side.
+    private func strictDisplayNeighbor(of src: Display, direction: Direction) -> Display? {
+        var best: Display?
+        var bestDist = Double.greatestFiniteMagnitude
+        for candidate in displays where candidate.id != src.id {
+            let dx = candidate.frame.midX - src.frame.midX
+            let dy = candidate.frame.midY - src.frame.midY
+            let valid: Bool
+            let dist: Double
+            switch direction {
+            case .west:
+                valid = candidate.frame.maxX <= src.frame.minX + 1.0
+                dist = abs(dx) + abs(dy) * 0.25
+            case .east:
+                valid = candidate.frame.minX >= src.frame.maxX - 1.0
+                dist = abs(dx) + abs(dy) * 0.25
+            case .north:
+                valid = candidate.frame.maxY <= src.frame.minY + 1.0
+                dist = abs(dy) + abs(dx) * 0.25
+            case .south:
+                valid = candidate.frame.minY >= src.frame.maxY - 1.0
+                dist = abs(dy) + abs(dx) * 0.25
+            }
+            if valid && dist < bestDist {
+                bestDist = dist
+                best = candidate
+            }
+        }
+        return best
+    }
+
     // MARK: - Space actions
 
     @discardableResult
@@ -835,6 +870,15 @@ public final class WMController {
         return true
     }
 
+    @discardableResult
+    public func rotateSpaceOrSetBSP(_ selector: SpaceSelector, degrees: Int) -> Bool {
+        guard let sp = resolveSpace(selector) else { return false }
+        if views[sp.id]?.layout == .bsp {
+            return rotateSpace(.index(sp.index), degrees: degrees)
+        }
+        return setSpaceLayout(.index(sp.index), layout: .bsp)
+    }
+
     /// During a swipe, relative selectors count from where the user is heading, not from the
     /// space being left: two quick `--focus next` presses move two spaces, and `recent` goes
     /// back to where the swipe started.
@@ -884,6 +928,17 @@ public final class WMController {
         refreshTopology()
         commit()
         return ok
+    }
+
+    @discardableResult
+    public func focusWindowOrDisplay(_ direction: Direction) -> Bool {
+        if let target = resolveFocusTarget(.direction(direction)) {
+            return focusWindow(.id(target))
+        }
+        refreshTopology()
+        guard let src = resolveDisplay(.focused),
+              let target = strictDisplayNeighbor(of: src, direction: direction) else { return false }
+        return focusDisplay(.index(target.index))
     }
 
     private func resolveFocusTarget(_ target: WindowFocusTarget) -> Int? {
@@ -969,6 +1024,41 @@ public final class WMController {
         guard setFrame(id, f) else { return false }
         commit()
         return true
+    }
+
+    private enum DirectionalMoveState {
+        case tiledBSP
+        case tiledStack
+        case nativeFullscreen
+        case floating
+    }
+
+    private func directionalMoveState(of w: TrackedWindow) -> DirectionalMoveState {
+        if let sid = w.spaceID, let view = views[sid], view.contains(windowID: w.id) {
+            return view.layout == .bsp ? .tiledBSP : .tiledStack
+        }
+        if w.isNativeFullscreen || w.spaceID.flatMap({ topology.space(id: $0) })?.isNativeFullscreen == true {
+            return .nativeFullscreen
+        }
+        return .floating
+    }
+
+    @discardableResult
+    public func moveWindow(_ selector: WindowSelector, direction: Direction, step: Double) -> Bool {
+        guard let id = resolveWindow(selector)?.id, let w = tracked[id] else { return false }
+        switch directionalMoveState(of: w) {
+        case .tiledBSP:
+            return swapWindow(.id(id), direction: direction)
+        case .tiledStack, .nativeFullscreen:
+            return false
+        case .floating:
+            switch direction {
+            case .west: return moveWindow(.id(id), spec: .rel(dx: -step, dy: 0))
+            case .east: return moveWindow(.id(id), spec: .rel(dx: step, dy: 0))
+            case .north: return moveWindow(.id(id), spec: .rel(dx: 0, dy: -step))
+            case .south: return moveWindow(.id(id), spec: .rel(dx: 0, dy: step))
+            }
+        }
     }
 
     @discardableResult
@@ -1092,6 +1182,22 @@ public final class WMController {
             if let sid = w.spaceID { dirtySpaces.insert(sid) }
             invalidate()
             persistState()
+        case .floatCenter:
+            let floatLayout = w.spaceID.map { viewFor(spaceID: $0).layout == .float } ?? false
+            switch (floatLayout, w.wantsTiling) {
+            case (true, _):
+                guard let sid = w.spaceID,
+                      setFrame(id, Self.floatCenterFrame(in: container(forSpace: sid))) else { return false }
+            case (false, false):
+                return toggleWindow(.id(id), kind: .float)
+            case (false, true):
+                guard let sid = w.spaceID,
+                      setFrame(id, Self.floatCenterFrame(in: container(forSpace: sid))) else { return false }
+                tracked[id]?.manage = .float
+                dirtySpaces.insert(sid)
+                invalidate()
+                persistState()
+            }
         case .split:
             guard let sid = w.spaceID, let view = views[sid], view.layout == .bsp,
                   view.contains(windowID: id), view.toggleSplit(for: id) else { return false }
@@ -1108,6 +1214,21 @@ public final class WMController {
         }
         commit()
         return true
+    }
+
+    /// Owner's numbers, carried over from the Hammerspoon float-and-centre binding.
+    internal static func floatCenterFrame(in area: Frame) -> Frame {
+        var width = max(1000, 0.40 * area.w)
+        var height = width * 0.75
+        if width > 0.85 * area.w {
+            width = 0.85 * area.w
+            height = width * 0.75
+        }
+        if height > 0.85 * area.h {
+            height = 0.85 * area.h
+            width = height * 4 / 3
+        }
+        return Frame(x: area.x + (area.w - width) / 2, y: area.y + (area.h - height) / 2, w: width, h: height)
     }
 
     /// Presses the close button. The window leaves the model on its destroy event, not here:

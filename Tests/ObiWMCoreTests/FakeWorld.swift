@@ -89,6 +89,10 @@ final class FakeWorld: SystemBackend {
     var refusesClose: Set<Int> = []
     /// Apps that ignore focus requests (the model must notice and follow the system).
     var refusesFocus: Set<Int32> = []
+    /// Windows whose frame cannot be set (the backend call fails).
+    var refusesFrame: Set<Int> = []
+    /// Windows the focus call fails for (the backend reports an error).
+    var failsFocus: Set<Int> = []
     /// Windows whose close button only hides them (the app keeps the window).
     var hidesOnClose: Set<Int> = []
     var gestureMode: GestureMode = .async
@@ -514,7 +518,7 @@ final class FakeWorld: SystemBackend {
     }
 
     func setWindowFrame(id: Int, frame: Frame) -> Bool {
-        guard let w = windows[id], w.canMove else { return false }
+        guard let w = windows[id], w.canMove, !refusesFrame.contains(id) else { return false }
         calls.setFrame.append((id, frame))
         var f = frame
         if !w.canResize { f.w = w.frame.w; f.h = w.frame.h }
@@ -526,7 +530,7 @@ final class FakeWorld: SystemBackend {
     }
 
     func focusWindow(id: Int, pid: Int32) -> Bool {
-        guard let w = windows[id], let sid = w.presence.spaceID else { return false }
+        guard let w = windows[id], let sid = w.presence.spaceID, !failsFocus.contains(id) else { return false }
         calls.focusWindow.append(id)
         if refusesFocus.contains(pid) { return true } // the call "succeeds", nothing happens
         unhide(pid)

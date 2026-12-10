@@ -274,6 +274,18 @@ and `shrink:<step>` resize along the window's own split whichever side it is on;
 window changes `2 * step` in width and height and stops shrinking at 200x120.
 `window uncle --resize shrink:<step>` moves the perpendicular split.
 
+Four commands do in one call what a hotkey used to do with a chain of calls and exit codes:
+
+- `window --focus-or-display <dir>` focuses the window in that direction. With no window there
+  it focuses the display that lies entirely on that side, so with one display above the other
+  only `north` and `south` cross.
+- `window --move <dir>[:<step>]` swaps a bsp-tiled window with its neighbour and shifts a
+  floating one by `step` points (100 by default). At the edge of the tree and in a stack it
+  fails and the window stays put.
+- `space --rotate-or-bsp <deg>` rotates a bsp space and switches any other layout to bsp.
+- `window --toggle float-center` floats the window at 4:3 in the centre of its display (40% of
+  the width, at least 1000 pt, at most 85% of either side). On a floating window it tiles it back.
+
 ## Testing
 
 ```sh

@@ -101,6 +101,81 @@ final class CommandDispatcherTests: XCTestCase {
         f.h.checkInvariants()
     }
 
+    func testFocusOrDisplayCommand() {
+        let f = makeFixture()
+        let disp = f.disp
+
+        // Ghostty is top-left on display 1, display 2 is above it.
+        XCTAssertEqual(disp.execute(["-m", "window", "--focus-or-display", "north"]).exitCode, 0)
+        f.h.pump()
+        XCTAssertEqual(f.wm.focusedWindowID, f.telegram)
+        let res = disp.execute(["-m", "window", "--focus-or-display", "west"])
+        XCTAssertNotEqual(res.exitCode, 0, "display 1 is below, not west, even though its centre is further left")
+        XCTAssertTrue(res.stderr.contains("nothing to focus west"))
+        XCTAssertEqual(disp.execute(["-m", "window", "--focus-or-display", "south"]).exitCode, 0)
+        f.h.pump()
+        XCTAssertEqual(f.wm.focusedWindowID, f.ghostty)
+        XCTAssertNotEqual(disp.execute(["-m", "window", "--focus-or-display", "up"]).exitCode, 0)
+        XCTAssertNotEqual(disp.execute(["-m", "window", "--focus-or-display"]).exitCode, 0)
+        f.h.checkInvariants()
+    }
+
+    func testMoveInDirectionCommand() {
+        let f = makeFixture()
+        let disp = f.disp
+
+        for bad in ["east:0", "east:-5", "east:abc", "east:inf", "east:nan", "east:", "east:1:2", "up"] {
+            XCTAssertNotEqual(disp.execute(["-m", "window", "--move", bad]).exitCode, 0, bad)
+        }
+        // Tiled in bsp: swaps, and fails at the edge.
+        XCTAssertEqual(disp.execute(["-m", "window", "--move", "east"]).exitCode, 0)
+        f.h.pump()
+        XCTAssertEqual(f.wm.window(id: f.ghostty)?.splitChild, "second_child")
+        XCTAssertNotEqual(disp.execute(["-m", "window", "--move", "east"]).exitCode, 0)
+
+        // Floating: shifts by the step, 100 by default.
+        XCTAssertEqual(disp.execute(["-m", "window", "--toggle", "float"]).exitCode, 0)
+        f.h.pump()
+        let start = f.h.world.windows[f.ghostty]!.frame
+        XCTAssertEqual(disp.execute(["-m", "window", "--move", "east"]).exitCode, 0)
+        XCTAssertEqual(disp.execute(["-m", "window", "--move", "north:30"]).exitCode, 0)
+        XCTAssertEqual(disp.execute(["-m", "window", "--move", "rel:-5:0"]).exitCode, 0)
+        f.h.pump()
+        XCTAssertEqual(f.h.world.windows[f.ghostty]?.frame, Frame(x: start.x + 95, y: start.y - 30, w: start.w, h: start.h))
+        f.h.checkInvariants()
+    }
+
+    func testRotateOrBSPCommand() {
+        let f = makeFixture()
+        let disp = f.disp
+
+        XCTAssertNotEqual(disp.execute(["-m", "space", "--rotate-or-bsp", "45"]).exitCode, 0)
+        XCTAssertEqual(disp.execute(["-m", "space", "--layout", "stack"]).exitCode, 0)
+        XCTAssertNotEqual(disp.execute(["-m", "space", "--rotate-or-bsp", "45"]).exitCode, 0, "bad degrees fail on any layout")
+        XCTAssertNotEqual(disp.execute(["-m", "space", "--rotate-or-bsp"]).exitCode, 0)
+        XCTAssertNotEqual(disp.execute(["-m", "space", "--rotate", "90"]).exitCode, 0, "--rotate still fails outside bsp")
+        XCTAssertEqual(f.wm.space(index: 1)?.type, "stack")
+        XCTAssertEqual(disp.execute(["-m", "space", "--rotate-or-bsp", "90"]).exitCode, 0)
+        XCTAssertEqual(f.wm.space(index: 1)?.type, "bsp")
+        XCTAssertEqual(disp.execute(["-m", "space", "s1", "--rotate-or-bsp", "180"]).exitCode, 0)
+        f.h.pump()
+        f.h.checkInvariants()
+    }
+
+    func testToggleFloatCenterCommand() {
+        let f = makeFixture()
+        let disp = f.disp
+
+        XCTAssertTrue(disp.execute(["-m", "window", "--toggle", "bogus"]).stderr.contains("float-center"))
+        XCTAssertEqual(disp.execute(["-m", "window", "--toggle", "float-center"]).exitCode, 0)
+        f.h.pump()
+        XCTAssertEqual(f.wm.window(id: f.ghostty)?.isFloating, true)
+        XCTAssertEqual(disp.execute(["-m", "window", "\(f.ghostty)", "--toggle", "float-center"]).exitCode, 0)
+        f.h.pump()
+        XCTAssertEqual(f.wm.window(id: f.ghostty)?.isFloating, false)
+        f.h.checkInvariants()
+    }
+
     func testChainedWindowFlagsAndRules() {
         let f = makeFixture()
         let disp = f.disp

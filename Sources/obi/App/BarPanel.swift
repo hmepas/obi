@@ -32,6 +32,7 @@ final class BarPanel: NSPanel {
     private static let aboveMenuBar = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 2)
     private static let belowMenuBar = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) - 1)
     private var menuBarTimer: Timer?
+    private var contentWidth: NSLayoutConstraint?
 
     func trackSystemMenuBar() {
         menuBarTimer?.invalidate()
@@ -59,6 +60,18 @@ final class BarPanel: NSPanel {
     func place() {
         guard let screen = NSScreen.screens.first else { return }
         let f = screen.frame
+        pinContentWidth(f.width)
         setFrame(NSRect(x: f.minX, y: f.maxY - height - offset, width: f.width, height: height), display: true)
+    }
+
+    /// The bar stays exactly as wide as the screen: crowded pills give way instead of pushing
+    /// the data group off-screen.
+    private func pinContentWidth(_ width: CGFloat) {
+        if let contentWidth {
+            contentWidth.constant = width
+        } else {
+            contentWidth = contentView?.widthAnchor.constraint(equalToConstant: width)
+            contentWidth?.isActive = true
+        }
     }
 }

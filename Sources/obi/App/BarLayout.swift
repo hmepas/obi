@@ -29,7 +29,10 @@ final class BarLayout {
         }
     }
 
-    let root = NSView()
+    let root = RootView()
+    /// Receives one line whenever the bar starts or stops overflowing.
+    var log: ((String) -> Void)?
+    private var lastOverflow = ""
     private var leftGroup: GroupView?
     private var centerLeftGroup: GroupView?
     private var centerRightGroup: GroupView?
@@ -43,6 +46,7 @@ final class BarLayout {
 
     init() {
         root.translatesAutoresizingMaskIntoConstraints = false
+        root.onLayout = { [weak self] in self?.checkOverflow() }
     }
 
     func set(_ slots: Slots, theme: Theme, notch: NotchSpan?) {
@@ -137,5 +141,47 @@ final class BarLayout {
             ]
         }
         NSLayoutConstraint.activate(anchorConstraints)
+    }
+
+    /// Logs when a group sticks out of the bar, groups overlap or the bar is not as wide as its
+    /// screen, with every group's frame, so a crowded bar can be traced afterwards.
+    private func checkOverflow() {
+        guard let theme else { return }
+        let named: [(String, GroupView?)] = [
+            ("spaces", leftGroup), ("windows", centerLeftGroup), ("mode", centerRightGroup), ("data", rightGroup),
+        ]
+        let visible = named.compactMap { name, g in g.flatMap { $0.isHidden ? nil : (name, $0.frame.insetBy(dx: theme.metrics.groupPaddingH, dy: 0)) } }
+        let bounds = root.bounds
+        var problems: [String] = []
+        if let screen = root.window?.screen, screen.frame.width != bounds.width {
+            problems.append("bar width \(Int(bounds.width)) != screen \(Int(screen.frame.width))")
+        }
+        for (name, f) in visible where f.minX < bounds.minX || f.maxX > bounds.maxX {
+            problems.append("\(name) outside the bar")
+        }
+        for (i, a) in visible.enumerated() {
+            for b in visible[(i + 1)...] where a.1.minX < b.1.maxX && b.1.minX < a.1.maxX {
+                problems.append("\(a.0) overlaps \(b.0)")
+            }
+        }
+        let summary = problems.joined(separator: ", ")
+        guard summary != lastOverflow else { return }
+        lastOverflow = summary
+        let frames = named.map { name, g -> String in
+            guard let g, !g.isHidden else { return "\(name)=hidden" }
+            return "\(name)=\(Int(g.frame.minX))..\(Int(g.frame.maxX))"
+        }.joined(separator: " ")
+        let notchText = notch.map { "\(Int($0.left))..\(Int($0.right))" } ?? "none"
+        let state = "\(frames) notch=\(notchText)"
+        log?(problems.isEmpty ? "bar: layout fits again: \(state)" : "bar: overflow: \(summary); \(state)")
+    }
+
+    final class RootView: NSView {
+        var onLayout: (() -> Void)?
+
+        override func layout() {
+            super.layout()
+            onLayout?()
+        }
     }
 }

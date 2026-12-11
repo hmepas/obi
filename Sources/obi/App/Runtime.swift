@@ -48,6 +48,7 @@ final class Runtime {
 
     func start() {
         log.info("obi starting, pid \(ProcessInfo.processInfo.processIdentifier)")
+        layout.log = { [log] in log.info($0) }
         let panel = BarPanel(height: theme.metrics.barHeight, offset: CGFloat(config.offset))
         panel.contentView = layout.root
         panel.place()

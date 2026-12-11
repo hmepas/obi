@@ -22,6 +22,9 @@ final class ModeWidget: Widget {
         pill = PillView(theme: theme)
         label = pill.addLabel("", color: theme.roles.badgeText)
         label.font = NSFontManager.shared.convert(theme.font, toHaveTrait: .italicFontMask)
+        // A long mode name truncates instead of running into the data group.
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultHigh - 1, for: .horizontal)
         pill.isHidden = true
     }
 

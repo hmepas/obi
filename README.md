@@ -61,7 +61,52 @@ instead of crashing the app, and `obi wm selftest` lists what went missing after
 - macOS 14+ for the bar; the window manager is developed on macOS 27 (Apple Silicon).
 - Accessibility permission for `obi.app`.
 - System Settings → Desktop & Dock → "Displays have separate Spaces" on.
-- System menu bar set to auto-hide (obi draws in the strip it leaves free).
+- [Auto-hide the macOS menu bar](#macos-menu-bar) so obi can use the top of the screen.
+
+### macOS menu bar
+
+Open System Settings → Menu Bar (Control Center on macOS 14 and 15), or open it from Terminal:
+
+```sh
+open 'x-apple.systempreferences:com.apple.ControlCenter-Settings.extension?autohide-menubar'
+```
+
+Set **Automatically hide and show the menu bar** to **Always**. Move the pointer to the
+top edge of the screen to reveal the macOS menu bar.
+
+I use two shortcuts in [my Hammerspoon config](https://github.com/hmepas/dotfiles-base/blob/main/stow/hammerspoon/.hammerspoon/modules/system.lua):
+
+- `Alt-I` reveals the bar, opens the first menu and returns the pointer to its original position.
+- `Shift-Alt-I` turns auto-hide off so the bar stays visible. Press it again to restore auto-hide.
+
+Here's a standalone version for `~/.hammerspoon/init.lua`. Reload Hammerspoon after saving.
+
+```lua
+hs.hotkey.bind({ "alt" }, "i", function()
+  local pos = hs.mouse.absolutePosition()
+  local frame = hs.screen.mainScreen():fullFrame()
+  local function move(point)
+    hs.eventtap.event.newMouseEvent(hs.eventtap.event.types.mouseMoved, point):post()
+  end
+  move({ x = frame.x + 200, y = frame.y })
+  hs.timer.doAfter(0.3, function()
+    hs.osascript.applescript([[
+      tell application "System Events" to tell (process 1 where frontmost is true)
+        click menu bar item 1 of menu bar 1
+      end tell
+    ]])
+    move(pos)
+  end)
+end)
+
+hs.hotkey.bind({ "shift", "alt" }, "i", function()
+  hs.osascript.applescript([[
+    tell application "System Events"
+      tell dock preferences to set autohide menu bar to not autohide menu bar
+    end tell
+  ]])
+end)
+```
 
 ## Install
 

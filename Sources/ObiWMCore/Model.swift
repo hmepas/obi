@@ -238,9 +238,18 @@ public extension Window {
     /// Panels and quick terminals (Ghostty cmd+/) are AXFloatingWindow: not real app windows.
     /// Tooltips (role AXHelpTag) and non-standard window levels (layer "unknown") are ignored.
     var isPanel: Bool {
-        role != "AXWindow" || subrole == "AXFloatingWindow" || layer == "unknown"
-            || (subrole != "AXStandardWindow" && layer != "normal")
+        isPanelWindow(role: role, subrole: subrole, layer: layer, frame: frame)
     }
+}
+
+extension Frame {
+    var isUndersized: Bool { w <= 500 || h <= 500 }
+}
+
+func isPanelWindow(role: String, subrole: String, layer: String, frame: Frame) -> Bool {
+    role != "AXWindow" || subrole == "AXFloatingWindow" || layer == "unknown"
+        || (subrole != "AXStandardWindow" && layer != "normal")
+        || (subrole == "AXUnknown" && frame.isUndersized)
 }
 
 public struct Display: Codable, Equatable, Sendable {

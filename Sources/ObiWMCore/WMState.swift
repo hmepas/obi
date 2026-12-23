@@ -91,7 +91,6 @@ struct TrackedWindow: Equatable {
 
     /// A real, resizable application window that the tiling layouts may take.
     var isStandard: Bool {
-        let isUndersized = frame.w <= 500 || frame.h <= 500
         let isTiny = frame.w < 10 || frame.h < 10
         return isRoot
             && !fromAccessoryApp
@@ -100,7 +99,7 @@ struct TrackedWindow: Equatable {
             && layer == "normal"
             && !isSticky
             && canMove
-            && (canResize || !isUndersized)
+            && (canResize || !frame.isUndersized)
             && !isTiny
     }
 
@@ -114,8 +113,7 @@ struct TrackedWindow: Equatable {
 
     /// Panels, tooltips, popups and odd window levels never get rules or focus-by-direction.
     var isPanel: Bool {
-        role != "AXWindow" || subrole == "AXFloatingWindow" || layer == "unknown"
-            || (subrole != "AXStandardWindow" && layer != "normal")
+        isPanelWindow(role: role, subrole: subrole, layer: layer, frame: frame)
     }
 }
 

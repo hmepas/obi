@@ -392,6 +392,7 @@ public final class WMController {
     public func windowFrameChanged(id: Int) {
         guard var w = tracked[id] else { return }
         let before = w.frame
+        let wasPanel = w.isPanel
         if let bounds = backend.windowBounds(id: id) { w.frame = bounds }
         if !nearlyEqual(before, w.frame, tolerance: 0.5) {
             logInfo("ev: frame wid=\(id)(\(w.app)) \(fmt(before))->\(fmt(w.frame))")
@@ -425,7 +426,7 @@ public final class WMController {
             setPresence(.onSpace(sid), for: id, source: "ax_moved", handoffFocus: false)
         }
         invalidate()
-        commit(publish: false)
+        commit(publish: w.isPanel != wasPanel)
     }
 
     /// WindowServer ordered a window in or out (SLS 815/816). Catches windows an app hides without

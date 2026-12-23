@@ -1368,6 +1368,85 @@ final class WMControllerTests: XCTestCase {
         h.checkInvariants()
     }
 
+    func testSmallUnknownWindowIsAPanelAndNeverTakesFocus() {
+        let world = FakeWorld()
+        let page = world.addExistingWindow(pid: 1, app: "Safari", space: 10)
+        let term = world.addExistingWindow(pid: 2, app: "Ghostty", space: 10)
+        let onUsed = world.addExistingWindow(pid: 1, app: "Safari", space: 10,
+                                             frame: Frame(x: 13, y: 1079, w: 1014, h: 20), subrole: "AXUnknown")
+        let onEmpty = world.addExistingWindow(pid: 1, app: "Safari", space: 11,
+                                              frame: Frame(x: 13, y: 1079, w: 585, h: 20), subrole: "AXUnknown")
+        world.focused = page
+        let h = Harness(world: world, config: config(layout: .stack), labels: ["s1", "s2", "s3"])
+        XCTAssertEqual(h.wm.window(id: onUsed)?.isPanel, true)
+        XCTAssertEqual(h.wm.window(id: onEmpty)?.isPanel, true)
+
+        XCTAssertTrue(h.wm.focusWindow(.next))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, term)
+        XCTAssertTrue(h.wm.focusWindow(.next))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, page, "the cycle skips the status bar")
+
+        XCTAssertTrue(h.wm.focusSpace(.label("s2")))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedSpaceID, 11)
+        XCTAssertFalse(world.calls.focusWindow.contains(onUsed))
+        XCTAssertFalse(world.calls.focusWindow.contains(onEmpty))
+        h.checkInvariants()
+    }
+
+    func testSpaceWithOnlyASmallUnknownWindowOnOtherDisplayIsFocusedAsEmpty() {
+        let world = twoDisplays()
+        world.focused = world.addExistingWindow(pid: 1, app: "Safari", space: 10)
+        let status = world.addExistingWindow(pid: 1, app: "Safari", space: 20,
+                                             frame: Frame(x: 13, y: 1079, w: 585, h: 20), subrole: "AXUnknown")
+        let h = Harness(world: world, labels: ["s1", "s2", "s3", "s4", "s5"])
+
+        XCTAssertTrue(h.wm.focusSpace(.label("s4")))
+        h.pump()
+        h.advance(by: 0.5)
+        XCTAssertEqual(world.calls.activateDisplay, ["D2"])
+        XCTAssertFalse(world.calls.focusWindow.contains(status))
+        XCTAssertEqual(h.wm.focusedSpaceID, 20)
+        h.checkInvariants()
+    }
+
+    func testFullscreenUnknownWindowIsNotAPanel() {
+        let world = FakeWorld()
+        let page = world.addExistingWindow(pid: 1, app: "Safari", space: 10)
+        let slides = world.addExistingWindow(pid: 2, app: "Microsoft PowerPoint", space: 11,
+                                             frame: Frame(x: 0, y: 0, w: 1710, h: 1112), subrole: "AXUnknown")
+        world.focused = page
+        let h = Harness(world: world, config: config(layout: .stack), labels: ["s1", "s2", "s3"])
+        XCTAssertEqual(h.wm.window(id: slides)?.isPanel, false)
+        XCTAssertEqual(h.wm.window(id: slides)?.isFloating, true)
+
+        XCTAssertTrue(h.wm.focusSpace(.label("s2")))
+        h.pump()
+        XCTAssertEqual(h.wm.focusedWindowID, slides)
+        h.checkInvariants()
+    }
+
+    func testUnknownWindowGrowingOutOfAPanelIsPublished() {
+        let world = FakeWorld()
+        let game = world.addExistingWindow(pid: 1, app: "Game", space: 10,
+                                           frame: Frame(x: 100, y: 100, w: 400, h: 300), subrole: "AXUnknown")
+        let h = Harness(world: world, config: config(layout: .stack), labels: ["s1", "s2", "s3"])
+        var published: [Snapshot] = []
+        h.wm.subscribe { published.append($0) }
+        published.removeAll()
+
+        world.userSetFrame(game, Frame(x: 100, y: 100, w: 450, h: 300))
+        h.pump()
+        XCTAssertTrue(published.isEmpty, "a resize that keeps the kind stays off the bar")
+
+        world.userSetFrame(game, Frame(x: 0, y: 0, w: 1710, h: 1112))
+        h.pump()
+        XCTAssertEqual(published.last?.windows.first { $0.id == game }?.isPanel, false)
+        h.checkInvariants()
+    }
+
     func testGrowAndShrinkFollowTheSplitSide() {
         let h = Harness(config: config(layout: .bsp))
         let a = h.world.openWindow(pid: 1, app: "A")

@@ -46,6 +46,7 @@ command -v brew >/dev/null || die "brew is not on PATH"
 [[ -d "$FORMULAE/.git" ]] || die "no formulae checkout at $FORMULAE"
 [[ "$(git -C "$FORMULAE" branch --show-current)" == main ]] || die "$FORMULAE is not on branch main"
 [[ -z "$(git -C "$FORMULAE" status --porcelain)" ]] || die "$FORMULAE working tree is not clean"
+git -C "$FORMULAE" pull --ff-only || die "cannot fast-forward $FORMULAE to its remote"
 
 echo "==> swift test"
 if ! /usr/bin/swift test 2>&1 | grep -E "error:|failed|recorded an issue|Executed [0-9]+ test|Test run with"; then
